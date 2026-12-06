@@ -70,7 +70,7 @@ async def run():
         ),
         fetch_steam(api_key=os.environ["STEAM_API_KEY"], user_id=os.environ["STEAM_USER_ID"]),
         fetch_apple_health(bucket_name=bucket, prefix=health_prefix),
-        fetch_resume(bucket_name=bucket),
+        fetch_resume(),
     )
 
     trakt = TraktData(history=[], watchlist=[], watching=None)
