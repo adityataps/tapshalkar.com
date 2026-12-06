@@ -132,7 +132,7 @@ async def run():
 
     print("Writing outputs to GCS...")
     t_write = time.perf_counter()
-    await write_outputs(bucket=bucket, graph=graph, feed=feed, now=now, currently=currently, bio=bio)
+    await write_outputs(bucket=bucket, graph=graph, feed=feed, now=now, currently=currently, bio=bio, resume=resume)
     print(f"Outputs written in {time.perf_counter() - t_write:.1f}s")
 
     print(f"Done in {time.perf_counter() - t_start:.1f}s total.")
