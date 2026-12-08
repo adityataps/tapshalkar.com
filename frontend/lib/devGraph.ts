@@ -26,7 +26,6 @@ const DEV_GRAPH: GraphData = {
     { id: "project-portfolio",  type: "project",    label: "tapshalkar.com",      description: "This portfolio — Next.js + FastAPI + knowledge graph.", metadata: {} },
     { id: "project-graphrag",   type: "project",    label: "Graph RAG Chat",      description: "Semantic search over a force-directed knowledge graph powering the chat agent.", metadata: {} },
     { id: "project-graph-gen",  type: "project",    label: "Graph Gen Job",       description: "Daily Cloud Run job that fetches APIs and synthesises graph.json via Claude.", metadata: {} },
-    { id: "project-resume-parser", type: "project", label: "Resume Parser",       description: "Scheduled job that parses resume data into structured JSON.", metadata: {} },
     { id: "project-activity-feed", type: "project", label: "Activity Feed",       description: "Real-time feed of GitHub commits, Spotify, and Trakt data.", metadata: {} },
     // Experience
     { id: "experience-swe-1",   type: "experience", label: "Software Engineer",   description: "Full-stack and ML engineering in industry.", metadata: {} },
@@ -72,8 +71,6 @@ const DEV_GRAPH: GraphData = {
     { source: "project-graphrag",   target: "project-portfolio",    type: "relates_to", weight: 1.5 },
     { source: "project-graph-gen",  target: "project-portfolio",    type: "relates_to", weight: 1.5 },
     { source: "project-activity-feed", target: "project-portfolio", type: "relates_to", weight: 1.2 },
-    { source: "project-resume-parser", target: "project-portfolio", type: "relates_to", weight: 1.0 },
-    { source: "skill-python",       target: "project-resume-parser", type: "used_in",   weight: 1.0 },
     { source: "skill-gcp",          target: "project-activity-feed", type: "used_in",   weight: 1.0 },
     // Experience
     { source: "experience-swe-1",   target: "skill-python",         type: "used_in",    weight: 1.5 },
