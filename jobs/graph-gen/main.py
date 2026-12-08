@@ -7,14 +7,27 @@ from datetime import datetime, timezone
 from models import ActivityFeed, ActivityItem, NowSnapshot
 from sources.bio import load_bio
 from sources.resume import fetch_resume
-from sources.github import fetch_github
-from sources.spotify import fetch_spotify
-from sources.steam import fetch_steam
+from sources.github import fetch_github, GitHubData
+from sources.spotify import fetch_spotify, SpotifyData
+from sources.steam import fetch_steam, SteamData
 from sources.trakt import fetch_trakt, TraktData
-from sources.apple_health import fetch_apple_health
+from sources.apple_health import fetch_apple_health, HealthSummary
 from synthesizer import synthesize_graph
 from embedder import embed_nodes
 from writer import write_outputs, build_currently
+
+
+async def _safe(name: str, coro, fallback):
+    """Fetch one source; on failure log and degrade to empty data (Trakt-style).
+
+    A single dead credential (e.g. an expired Spotify refresh token) must not
+    take down the whole graph-gen run — the other sources still matter.
+    """
+    try:
+        return await coro
+    except Exception as e:
+        print(f"  {name} fetch failed (skipping): {e}")
+        return fallback
 
 
 def _build_activity_feed(github, spotify, steam):
@@ -61,16 +74,18 @@ async def run():
     print("Fetching sources in parallel...")
     t_fetch = time.perf_counter()
     github, spotify, steam, health, resume = await asyncio.gather(
-        fetch_github(username=os.environ["GITHUB_USERNAME"], token=os.environ["GITHUB_TOKEN"]),
-        fetch_spotify(
+        _safe("GitHub", fetch_github(username=os.environ["GITHUB_USERNAME"], token=os.environ["GITHUB_TOKEN"]),
+              GitHubData(repos=[], top_languages=[])),
+        _safe("Spotify", fetch_spotify(
             client_id=os.environ["SPOTIFY_CLIENT_ID"],
             client_secret=os.environ["SPOTIFY_CLIENT_SECRET"],
             refresh_token=os.environ["SPOTIFY_REFRESH_TOKEN"],
             playlist_ids=[p.strip() for p in os.environ.get("SPOTIFY_PLAYLIST_IDS", "").split(",") if p.strip()],
-        ),
-        fetch_steam(api_key=os.environ["STEAM_API_KEY"], user_id=os.environ["STEAM_USER_ID"]),
-        fetch_apple_health(bucket_name=bucket, prefix=health_prefix),
-        fetch_resume(),
+        ), SpotifyData(top_artists=[], top_tracks=[], top_genres=[], recently_played=[])),
+        _safe("Steam", fetch_steam(api_key=os.environ["STEAM_API_KEY"], user_id=os.environ["STEAM_USER_ID"]),
+              SteamData(most_played=[], recently_played=[])),
+        _safe("Health", fetch_apple_health(bucket_name=bucket, prefix=health_prefix), HealthSummary()),
+        _safe("Resume", fetch_resume(), ""),
     )
 
     trakt = TraktData(history=[], watchlist=[], watching=None)
