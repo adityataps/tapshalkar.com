@@ -74,7 +74,7 @@ export default function Home() {
               {[
                 { label: "github", href: "https://github.com/adityataps" },
                 { label: "linkedin", href: "https://linkedin.com/in/adityatapshalkar" },
-                { label: "resume", href: "/Resume_Aditya_Tapshalkar.pdf" },
+                { label: "resume", href: "https://adityataps.github.io/resume/resume.pdf" },
                 { label: "writing", href: "/blog" },
               ].map(({ label, href }) => (
                 <a
