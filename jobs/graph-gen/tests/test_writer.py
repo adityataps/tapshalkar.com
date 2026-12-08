@@ -33,6 +33,28 @@ async def test_write_outputs_uploads_four_files():
 
 
 @pytest.mark.anyio
+async def test_write_outputs_uploads_resume_when_present():
+    mock_blob = MagicMock()
+    mock_bucket = MagicMock()
+    mock_bucket.blob.return_value = mock_blob
+    mock_client = MagicMock()
+    mock_client.bucket.return_value = mock_bucket
+
+    with patch("writer.storage.Client", return_value=mock_client):
+        await write_outputs(
+            bucket="test-bucket", graph=GRAPH, feed=FEED, now=NOW,
+            currently={"generated_at": "2026-04-10T00:00:00Z"},
+            resume="ADITYA TAPSHALKAR\n...",
+        )
+
+    uploaded_keys = {call.args[0] for call in mock_bucket.blob.call_args_list}
+    assert uploaded_keys == {
+        "graph.json", "activity-feed.json", "now.json", "currently.json",
+        "resume_parsed.md",
+    }
+
+
+@pytest.mark.anyio
 async def test_build_currently_includes_working_on():
     github = GitHubData(
         repos=[
