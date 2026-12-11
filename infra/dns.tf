@@ -33,15 +33,6 @@ resource "cloudflare_record" "subdomain" {
   ttl     = 1
 }
 
-# semver.tapshalkar.com → GitHub Pages (SemVer University course site).
-# DNS-only on purpose (proxied = false): GitHub must reach the origin
-# directly to validate the custom domain and issue its Let's Encrypt
-# certificate; a proxied record breaks issuance.
-resource "cloudflare_record" "semver" {
-  zone_id = data.cloudflare_zone.this.id
-  name    = "semver"
-  content = "adityataps.github.io"
-  type    = "CNAME"
-  proxied = false
-  ttl     = 1
-}
+# NOTE: semver.tapshalkar.com is NOT managed here. It moved to the
+# semver-university repo (infra/) so the record lives with the project it
+# serves — one record, one state file. Do not re-add it here.
