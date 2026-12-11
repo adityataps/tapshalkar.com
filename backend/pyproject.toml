@@ -3,16 +3,16 @@ name = "tapshalkar-backend"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.136.0",
-    "uvicorn[standard]>=0.55.0",
-    "google-cloud-storage>=3.17.2",
-    "resend>=2.56.2",
+    "fastapi>=0.165.2",
+    "uvicorn[standard]>=0.56.0",
+    "google-cloud-storage>=3.18.0",
+    "resend>=2.57.0",
     "slowapi>=0.1.10",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "httpx>=0.29.0",
     "email-validator>=2.4.0",
-    "anthropic>=2.16.0",
-    "voyageai>=0.3.7",
+    "anthropic>=2.18.0",
+    "voyageai>=0.6.1",
 ]
 
 [dependency-groups]
