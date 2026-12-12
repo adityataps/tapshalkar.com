@@ -7,8 +7,9 @@ terraform {
       version = "~> 8.11"
     }
     cloudflare = {
-      source  = "cloudflare/cloudflare"
-      version = "~> 5.29"
+      source = "cloudflare/cloudflare"
+      # Existing DNS resource/state addresses use v4; migrate them explicitly before v5.
+      version = "~> 4.52"
     }
     github = {
       source  = "integrations/github"

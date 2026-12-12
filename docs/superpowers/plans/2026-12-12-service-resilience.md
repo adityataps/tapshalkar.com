@@ -72,3 +72,12 @@ All deadlines, retries, cache freshness, budgets and primary/fallback models are
   font/dash/stream/timeline/viewport checks pass; a cramped320px nav gap was corrected
   after screenshot review. No sensitive environment files are staged; credential-pattern
   scan of the staged implementation found no matches.
+- PR readiness: merged current main bc27c87, retaining dependency/security updates,
+  CI and removal of the old resume-parser pipeline. Updated resume links to the stable
+  resume.pdf alias; PUBLIC_API_URL now selects the gateway when gateway auth is required.
+  Backend77, legacy job21 and frontend12 tests/lint/build pass after synchronization;
+  legacy job explicitly pins Python3.13 to avoid selecting unsupported3.15 wheels.
+- Ruling: keep Cloudflare~>4.52 rather than main's un-migrated v5 constraint. Fresh
+  isolated init with Cloudflare5.30/Google8.12 proves existing zone/record/rules schema
+  invalid; Cloudflare4.52.11/Google8.12 validates successfully. A state-aware v5 upgrade
+  is separate work; cost if deferred: remain on the compatible v4 provider meanwhile.
