@@ -14,6 +14,10 @@ from app.agent.schema import (
 )
 
 
+class GraphUpdateError(ValueError):
+    """A graph rule violation whose message is safe to return for agent repair."""
+
+
 def memory_index(graph: ConversationGraph, max_chars: int = 28000) -> str:
     """Send whole index entries; query_graph retains the complete node details."""
     dynamic = sorted(
@@ -148,9 +152,9 @@ def apply_patch(
     deleted = set(deleted_ids or [])
     for node in patch.nodes:
         if node.kind in {"agent", "tool"} or node.id in protected:
-            raise ValueError("Application topology cannot be edited")
+            raise GraphUpdateError("Application topology cannot be edited")
         if node.id in deleted or deleted.intersection(node.source_ids):
-            raise ValueError("A deleted memory cannot be restored")
+            raise GraphUpdateError("A deleted memory cannot be restored")
         old = nodes.get(node.id)
         if old:
             # Upserts retain the ancestry needed for a later forget operation.
@@ -174,7 +178,7 @@ def apply_patch(
     edges = {e.id: e for e in graph.edges}
     for edge in patch.edges:
         if edge.source in protected and edge.target in protected:
-            raise ValueError("Application topology edges cannot be edited")
+            raise GraphUpdateError("Application topology edges cannot be edited")
         edges[edge.id] = edge
     return ConversationGraph(nodes=list(nodes.values()), edges=list(edges.values()))
 

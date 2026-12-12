@@ -109,3 +109,12 @@ All deadlines, retries, cache freshness, budgets and primary/fallback models are
   actual Anthropic request serialization, including empty signed thinking blocks and
   the appended instruction.84 backend tests pass; no paid verification calls were used.
   Local backend reload clears the circuit opened by the rejected request.
+- Entity retention follow-up: user trace showed successful empty updated-ID lists.
+  Reject no-op graph patches; return bounded schema/provenance issues for repair
+  without raw validation inputs. Explicitly retain named tracks/artists as Entities,
+  dated listening snapshots as Observations, and compact related updates before prose.
+  RED→GREEN regressions cover empty rejection and agent repair with the original source,
+  producer edges and track/artist relationships. Check the real adapters retain the
+  graph tool: Anthropic drops top-level union constraints, so enforce nonempty changes
+  server-side and describe the requirement in the compatible object schema.
+  Verification:89 backend tests pass with warnings treated as errors; no paid calls.

@@ -17,8 +17,10 @@ from langchain_core.messages import (
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from pydantic import ValidationError
 
 from app.agent.memory import (
+    GraphUpdateError,
     apply_patch,
     connect_record_origins,
     memory_index,
@@ -48,6 +50,16 @@ do not automatically become graph nodes: you decide what is useful. Prefer exist
 Record source_ids from the source call's observation_id or existing graph nodes. Give
 observations a truthful observed_at and a short expires_at for live activity. Link related
 nodes using edges. Keep the graph focused. Write graph changes before the final answer.
+When source results contain named items you use in the answer, retain those items as
+Entities before spending the remaining output budget on prose. For Spotify, tracks and
+artists are Entities; a dated recent-listening snapshot is an Observation with includes
+edges to tracks, and tracks link to artists with by edges. Reuse Spotify IDs from their
+public URLs when available, rather than creating a new node for each play of a track.
+Use small batches of 2-4 compact nodes, omit unused default fields, and add relationships
+only once their endpoints exist or are in the same patch. Never submit an empty update.
+Check the returned updated_node_ids/updated_edge_ids before saying anything was saved.
+If a patch is rejected, use its issues to correct a small patch and reuse the retrieved
+evidence; do not fetch the same source again just to retry retention.
 The server connects retained records to their source tools (or to you for direct context).
 When retaining a list, create separate Entity nodes for its useful individual items rather
 than packing all items into one description. Reuse provider identifiers (for example
@@ -183,11 +195,13 @@ async def run_chat_stream(
                 if any(
                     sid not in known and sid not in inherited for sid in node.source_ids
                 ):
-                    raise ValueError(
+                    raise GraphUpdateError(
                         "Graph provenance must reference an existing node or retrieved source"
                     )
                 if node.kind == "observation" and not node.source_ids and not inherited:
-                    raise ValueError("An observation must reference a retrieved source")
+                    raise GraphUpdateError(
+                        "An observation must reference a retrieved source"
+                    )
                 node.source_message_ids = list(
                     dict.fromkeys(
                         [
@@ -201,7 +215,7 @@ async def run_chat_stream(
                 candidate, [node.id for node in patch.nodes], source_nodes
             )
             if sum(n.scope == "browser" for n in candidate.nodes) > 20:
-                raise ValueError("At most 20 visitor preferences may be saved")
+                raise GraphUpdateError("At most 20 visitor preferences may be saved")
             updated = {n.id: n for n in candidate.nodes}
             patch.nodes = [updated[n.id] for n in patch.nodes]
             graph = candidate
@@ -532,11 +546,39 @@ async def run_chat_stream(
                     raise
                 except Exception as error:
                     logger.warning("Tool %s failed (%s)", name, type(error).__name__)
-                    failure = classify(error, spec.provider if spec else "Tool")
-                    result = {
-                        "error": failure.public(),
-                        "instruction": "Acknowledge unavailable evidence; continue with other tools. Do not invent a result.",
-                    }
+                    if name == "update_graph" and isinstance(
+                        error, (ValidationError, GraphUpdateError)
+                    ):
+                        issues = (
+                            [
+                                {
+                                    "path": ".".join(map(str, issue["loc"])) or "patch",
+                                    "message": issue["msg"],
+                                }
+                                for issue in error.errors(
+                                    include_input=False,
+                                    include_context=False,
+                                    include_url=False,
+                                )[:8]
+                            ]
+                            if isinstance(error, ValidationError)
+                            else [{"path": "patch", "message": str(error)}]
+                        )
+                        result = {
+                            "error": {
+                                **ProviderFailure(
+                                    "Conversation", "invalid_request"
+                                ).public(),
+                                "issues": issues,
+                            },
+                            "instruction": "No changes were saved. Correct the listed issues and retry a small nonempty update_graph patch (at most 12 nodes and 24 edges). Reuse known evidence IDs, preserve deletion rules, and only claim saved nodes after receiving updated_node_ids.",
+                        }
+                    else:
+                        failure = classify(error, spec.provider if spec else "Tool")
+                        result = {
+                            "error": failure.public(),
+                            "instruction": "Acknowledge unavailable evidence; continue with other tools. Do not invent a result.",
+                        }
                     writer(events.end(span, "error", output=result))
                 return ToolMessage(
                     content=json.dumps(

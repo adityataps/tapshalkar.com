@@ -130,7 +130,7 @@ def register_memory_tools(registry: ToolRegistry, query=None, update=None):
         ToolSpec(
             "update_graph",
             "Remember context",
-            "Add useful observations, entities, contextual facts, or explicit visitor preferences. Link evidence with source_ids. Cannot change Agent/Tool topology or restore deleted IDs.",
+            "Save nonempty graph changes: individual items (tracks, artists, games, projects) are Entity nodes; dated snapshots are Observations. Use compact batches of 2-4 nodes, at most 12 nodes/24 edges per call. Link evidence with source_ids and connect related entities. Empty calls are rejected. Verify updated IDs before claiming a save. Cannot change Agent/Tool topology or restore deleted IDs.",
             "memory",
             "Conversation",
             GraphPatch,

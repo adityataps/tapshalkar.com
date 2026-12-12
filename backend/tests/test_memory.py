@@ -2,6 +2,33 @@ import pytest
 from pydantic import ValidationError
 
 
+@pytest.mark.parametrize("values", [{}, {"nodes": [], "edges": []}])
+def test_graph_patch_rejects_empty_changes(values):
+    from app.agent.schema import GraphPatch
+
+    with pytest.raises(ValidationError, match="at least one node or edge"):
+        GraphPatch.model_validate(values)
+
+
+def test_graph_patch_can_update_only_relationships():
+    from app.agent.schema import GraphPatch
+
+    patch = GraphPatch.model_validate(
+        {
+            "edges": [
+                {
+                    "id": "track-artist",
+                    "source": "track",
+                    "target": "artist",
+                    "relation": "by",
+                }
+            ]
+        }
+    )
+    assert patch.nodes == []
+    assert len(patch.edges) == 1
+
+
 def test_topology_cannot_be_edited_by_the_agent():
     from app.agent.memory import apply_patch
     from app.agent.schema import ConversationGraph, GraphNode, GraphPatch

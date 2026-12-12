@@ -722,6 +722,7 @@ async def test_exploration_reserves_output_tokens_for_final_response(monkeypatch
 )
 def test_final_response_binding_disables_tools_in_real_adapters(provider, expected):
     from app.agent.models import create_model, bind_for_phase
+    from app.tools.registry import ToolRegistry, register_memory_tools
 
     model = create_model(
         Settings(
@@ -733,19 +734,16 @@ def test_final_response_binding_disables_tools_in_real_adapters(provider, expect
             google_api_key="test-placeholder",
         )
     )
+    registry = ToolRegistry()
+    register_memory_tools(registry)
     bound = bind_for_phase(
         model,
-        [
-            {
-                "name": "lookup",
-                "description": "Read",
-                "parameters": {"type": "object", "properties": {}},
-            }
-        ],
+        [spec.model_tool() for spec in registry.tools.values()],
         provider,
         final=True,
     )
     assert bound.kwargs["tool_choice"] == expected
+    assert '"name": "update_graph"' in json.dumps(bound.kwargs["tools"])
 
 
 @pytest.mark.asyncio
@@ -791,3 +789,154 @@ async def test_final_response_preserves_the_provider_prefix_and_signed_thinking(
     assert tail[-1]["type"] == "text"
     assert "Generate the final answer" in tail[-1]["text"]
     assert model.bindings[-1]["tool_choice"] == {"type": "none"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid_patch,reason",
+    [
+        ({}, "at least one node or edge"),
+        (
+            {
+                "nodes": [
+                    {
+                        "id": "bad",
+                        "kind": "entity",
+                        "label": "Bad",
+                        "source_ids": ["span:missing"],
+                    }
+                ]
+            },
+            "existing node or retrieved source",
+        ),
+    ],
+)
+async def test_invalid_graph_patch_can_be_repaired_into_listening_entities(
+    invalid_patch, reason
+):
+    from langchain_core.messages import ToolMessage
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import Args, ToolRegistry, ToolSpec
+
+    async def listening():
+        return {
+            "source": "Spotify",
+            "data": [
+                {
+                    "title": "A track",
+                    "artists": ["An artist"],
+                    "url": "https://open.spotify.com/track/example",
+                }
+            ],
+        }
+
+    class RetainingModel(ScriptedModel):
+        async def astream(self, messages):
+            self.inputs.append(messages)
+            results = [
+                json.loads(m.content) for m in messages if isinstance(m, ToolMessage)
+            ]
+            if not results:
+                yield AIMessageChunk(
+                    content="",
+                    tool_calls=[{"name": "get_listening", "id": "source", "args": {}}],
+                )
+            elif len(results) == 1:
+                yield AIMessageChunk(
+                    content="",
+                    tool_calls=[
+                        {"name": "update_graph", "id": "empty", "args": invalid_patch}
+                    ],
+                )
+            elif len(results) == 2:
+                error = results[-1]["error"]
+                assert error["code"] == "invalid_request"
+                assert reason in str(error["issues"])
+                assert "input" not in str(error["issues"])
+                evidence = results[0]["observation_id"]
+                yield AIMessageChunk(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "update_graph",
+                            "id": "repair",
+                            "args": {
+                                "nodes": [
+                                    {
+                                        "id": "entity:spotify:track:example",
+                                        "kind": "entity",
+                                        "label": "A track",
+                                        "source_ids": [evidence],
+                                    },
+                                    {
+                                        "id": "entity:spotify:artist:example",
+                                        "kind": "entity",
+                                        "label": "An artist",
+                                        "source_ids": [evidence],
+                                    },
+                                    {
+                                        "id": "observation:recent-listening",
+                                        "kind": "observation",
+                                        "label": "Recent listening",
+                                        "source_ids": [evidence],
+                                    },
+                                ],
+                                "edges": [
+                                    {
+                                        "id": "by:example",
+                                        "source": "entity:spotify:track:example",
+                                        "target": "entity:spotify:artist:example",
+                                        "relation": "by",
+                                    },
+                                    {
+                                        "id": "includes:example",
+                                        "source": "observation:recent-listening",
+                                        "target": "entity:spotify:track:example",
+                                        "relation": "includes",
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                )
+            else:
+                assert set(results[-1]["updated_node_ids"]) == {
+                    "entity:spotify:track:example",
+                    "entity:spotify:artist:example",
+                    "observation:recent-listening",
+                }
+                yield AIMessageChunk(
+                    content="I recently listened to A track by An artist."
+                )
+
+    events = await collect(
+        ChatRequest(
+            messages=[{"role": "user", "content": "What were you listening to?"}]
+        ),
+        ToolRegistry(
+            [
+                ToolSpec(
+                    "get_listening",
+                    "Listening",
+                    "Read listening",
+                    "music",
+                    "Spotify",
+                    Args,
+                    listening,
+                )
+            ]
+        ),
+        RetainingModel([]),
+        run_output_tokens=8000,
+    )
+    patches = [e for e in events if e["type"] == "graph_patch"]
+    assert len(patches) == 1
+    assert len(patches[0]["nodes"]) == 3
+    graph = events[-1]["graph"]
+    assert {(e["source"], e["target"]) for e in graph["edges"]} >= {
+        ("tool:get_listening", "entity:spotify:track:example"),
+        ("tool:get_listening", "entity:spotify:artist:example"),
+        ("tool:get_listening", "observation:recent-listening"),
+        ("entity:spotify:track:example", "entity:spotify:artist:example"),
+    }
+    assert events[-1]["status"] == "success"

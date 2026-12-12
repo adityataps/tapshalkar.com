@@ -235,6 +235,12 @@ the existing `RUN_OUTPUT_TOKENS=4000` total; it does not increase the total toke
 spending budget. The final answer remains subject to input, spending and time limits.
 Trace records this transition without marking a successful answer as interrupted.
 
+The agent retains named source items as Entities (for example tracks and artists),
+with dated Observations grouping activity. Graph updates reject empty changes and
+return bounded validation feedback so the agent can repair its patch using the same
+evidence. Saved nodes retain their source-tool connections; graph creation remains
+agent-driven and subject to the configured run budgets.
+
 Structured service failures drive shared cooldowns, one-request recovery probes,
 reconnection states, and optional incident/recovery emails (`OWNER_ALERT_EMAIL`).
 Graph tooltips/inspectors show observed service health. Trace activity records retries,

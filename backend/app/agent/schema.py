@@ -4,8 +4,12 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Identifier = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z0-9:_-]+$")]
-Domain = Literal["general", "career", "projects", "music", "watching", "gaming", "web", "memory"]
+Identifier = Annotated[
+    str, Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z0-9:_-]+$")
+]
+Domain = Literal[
+    "general", "career", "projects", "music", "watching", "gaming", "web", "memory"
+]
 
 
 class GraphNode(BaseModel):
@@ -30,7 +34,9 @@ class GraphNode(BaseModel):
         structural = self.kind in {"agent", "tool"}
         if structural != (self.scope == "application"):
             raise ValueError("Only agent/tool nodes have application scope")
-        if self.scope == "browser" and (self.kind != "context" or not self.preference_key):
+        if self.scope == "browser" and (
+            self.kind != "context" or not self.preference_key
+        ):
             raise ValueError("Browser scope requires an explicit visitor preference")
         if self.scope == "browser" and self.id != f"pref:{self.preference_key}":
             raise ValueError("Saved preference ID must be pref:<preference_key>")
@@ -52,7 +58,9 @@ class ConversationGraph(BaseModel):
     @model_validator(mode="after")
     def consistent(self):
         ids = {n.id for n in self.nodes}
-        if len(ids) != len(self.nodes) or len({e.id for e in self.edges}) != len(self.edges):
+        if len(ids) != len(self.nodes) or len({e.id for e in self.edges}) != len(
+            self.edges
+        ):
             raise ValueError("Graph IDs must be unique")
         if any(e.source not in ids or e.target not in ids for e in self.edges):
             raise ValueError("Graph edges must reference existing nodes")
@@ -60,9 +68,25 @@ class ConversationGraph(BaseModel):
 
 
 class GraphPatch(BaseModel):
+    """A nonempty, bounded set of conversation graph changes."""
+
     model_config = ConfigDict(extra="forbid")
-    nodes: list[GraphNode] = Field(default_factory=list, max_length=12)
-    edges: list[GraphEdge] = Field(default_factory=list, max_length=24)
+    nodes: list[GraphNode] = Field(
+        default_factory=list,
+        max_length=12,
+        description="Nodes to create/update. Provide at least one node or edge; empty updates are rejected. Prefer 2-4 compact nodes per call.",
+    )
+    edges: list[GraphEdge] = Field(
+        default_factory=list,
+        max_length=24,
+        description="Relationships whose endpoints already exist or appear in this patch. Provide at least one node or edge.",
+    )
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        if not self.nodes and not self.edges:
+            raise ValueError("A graph update must contain at least one node or edge")
+        return self
 
 
 class ChatMessage(BaseModel):
@@ -84,7 +108,9 @@ class ChatRequest(BaseModel):
     graph: ConversationGraph = Field(default_factory=ConversationGraph)
     preferences: list[GraphNode] = Field(default_factory=list, max_length=20)
     deleted_node_ids: list[Identifier] = Field(default_factory=list, max_length=1000)
-    excluded_message_ids: list[Identifier] = Field(default_factory=list, max_length=1000)
+    excluded_message_ids: list[Identifier] = Field(
+        default_factory=list, max_length=1000
+    )
 
     @model_validator(mode="after")
     def valid_turn(self):
