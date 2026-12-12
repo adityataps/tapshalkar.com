@@ -21,7 +21,9 @@ def create_model(settings: Settings):
             "Chat needs LLM_PROVIDER and LLM_MODEL configured on the backend."
         )
     if provider not in keys:
-        raise ModelConfigurationError("Supported model providers: anthropic, openai, google_genai.")
+        raise ModelConfigurationError(
+            "Supported model providers: anthropic, openai, google_genai."
+        )
     if not keys[provider] and not (provider == "openai" and settings.llm_base_url):
         raise ModelConfigurationError(
             "The selected model provider needs its API credential configured."
@@ -32,7 +34,7 @@ def create_model(settings: Settings):
         "api_key": keys[provider] or "local",
         "max_tokens": settings.llm_max_tokens,
         "timeout": settings.llm_timeout_seconds,
-        "max_retries": 1,
+        "max_retries": 0,
     }
     if settings.llm_base_url:
         if provider == "google_genai":

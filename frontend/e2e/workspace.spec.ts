@@ -151,3 +151,54 @@ test("mobile workspace fits the viewport and timeline filters real repository da
   await page.screenshot({ path: "test-results/timeline-mobile.png", fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test("fallback and tool outages stay visible in trace and composer", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const topologyResponse = await page.request.get("http://localhost:8010/api/topology");
+  const topology = (await topologyResponse.json()).graph;
+  const model = { provider: "primary", name: "primary-model", configured: true, fallback_provider: "backup", fallback_name: "backup-model" };
+  const services: { service: string; state: string; code?: string; retry_at?: number; updated_at?: number }[] = [
+    { service: "Model:primary:primary-model", state: "unavailable", code: "billing_unavailable", retry_at: Date.now() / 1000 + 900 },
+    { service: "Model:backup:backup-model", state: "healthy", updated_at: Date.now() / 1000 },
+    { service: "Spotify", state: "unavailable", code: "rate_limited", retry_at: Date.now() / 1000 + 60 },
+  ];
+  await page.route("**/api/topology", route => route.fulfill({ json: { graph: topology, model, services: [] } }));
+  await page.route("**/api/status", route => route.fulfill({ json: { services } }));
+  await page.route("**/api/chat", route => route.fulfill({ contentType: "text/event-stream", body: [
+    { type: "run_start", run_id: "resilience", graph: topology },
+    { type: "service_status", services },
+    { type: "service_event", service: "Model:primary:primary-model", action: "fallback", target: "Model:backup:backup-model", at_ms: 20 },
+    { type: "service_event", service: "Spotify", action: "cache_fallback", observed_at: "2026-12-11T12:00:00Z", at_ms: 25 },
+    { type: "text", delta: "Here is what I can tell you from the last available listening data." },
+    { type: "done", run_id: "resilience", status: "success", duration_ms: 100, graph: topology, context_node_ids: [] },
+  ].map(event => `data: ${JSON.stringify(event)}\n\n`).join("") }));
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your message" }).fill("What are you listening to?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator(".model-notice")).toContainText("backup model");
+  await page.getByRole("tab", { name: "Trace", exact: true }).click();
+  await expect(page.getByLabel("Service activity")).toContainText("Cached data");
+  await expect(page.getByLabel("Service activity")).toContainText("Backup model");
+  services[1] = { ...services[1], state: "unavailable", retry_at: Date.now() / 1000 + 60 };
+  await page.route("**/api/topology", route => route.fulfill({ json: { graph: topology, model, services } }));
+  await page.reload();
+  await expect(page.locator(".model-notice")).toContainText("Chat is temporarily unavailable");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+});
+
+test("admission cooldown stops status polling once the wait expires", async ({ page }) => {
+  await page.clock.install();
+  let statusCalls = 0;
+  await page.route("**/api/chat", route => route.fulfill({ status: 429, json: { code: "busy", message: "Chat is busy.", retry_after: 1 } }));
+  await page.route("**/api/status", route => { statusCalls++; return route.fulfill({ json: { services: [] } }); });
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your message" }).fill("Hello");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Chat is busy.", { exact: true })).toBeVisible();
+  await page.clock.fastForward(16000);
+  await expect.poll(() => statusCalls).toBeGreaterThanOrEqual(1);
+  await expect(page.locator(".model-notice")).toHaveCount(0);
+  const afterRecovery = statusCalls;
+  await page.clock.fastForward(60000);
+  expect(statusCalls).toBe(afterRecovery);
+});

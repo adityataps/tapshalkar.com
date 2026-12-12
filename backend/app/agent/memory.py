@@ -255,6 +255,8 @@ def query_graph(graph: ConversationGraph, query: str, limit: int = 8) -> dict:
             continue
         words = set(re.findall(r"[\w]+", f"{node.label} {node.description}".lower()))
         score = len(terms & words)
+        if query.strip() == node.id:
+            score += 100
         if score:
             scored.append((score, node.id))
     ids = {nid for _, nid in sorted(scored, reverse=True)[:limit]}

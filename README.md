@@ -207,6 +207,40 @@ Checks run on PRs. Publishing is gated during migration:
    a separate reviewed Terraform change. Existing data/resources are retained here.
 
 This project owns its website DNS records; `core-infra` owns the shared Cloudflare zone.
-The API initially uses its Cloud Run HTTPS URL, preserving scale-to-zero hosting.
-Application rate limiting remains 10 chat requests/minute per caller; the existing
-load-balancer policy continues protecting the old route until retirement.
+The new API uses the Cloudflare gateway in front of Cloud Run, preserving scale-to-zero
+hosting. Gateway limits and budgets coordinate across backend instances; the existing
+load-balancer policy continues protecting the old route until retirement. Cloudflare
+custom-domain ownership for the API is documented in gateway/README.md.
+
+## Service resilience
+
+The Cloudflare API gateway and shared operational store live in [`gateway/`](gateway/README.md).
+It authenticates backend calls, limits IP/browser request rates, coordinates site-wide
+active chats, and reserves/reconciles configurable daily/monthly model spending. Local
+backend development uses an in-memory coordinator; set `GATEWAY_REQUIRED=true` for
+production. The Terraform default requires the gateway and provisions its secret reference.
+
+The backend owns configurable overall deadlines, cumulative output tokens, context-size
+bounds, tool budgets/concurrency, retry counts, stale-data windows, and an optional
+`FALLBACK_PROVIDER`/`FALLBACK_MODEL`. Failover occurs before visible output; partial
+replies remain interrupted. SDK retries are disabled so application retries share the
+same budget. Each attempt reserves estimated cost; missing usage is not refunded.
+Explicit model price settings are required before paid production calls.
+
+Structured service failures drive shared cooldowns, one-request recovery probes,
+reconnection states, and optional incident/recovery emails (`OWNER_ALERT_EMAIL`).
+Graph tooltips/inspectors show observed service health. Trace activity records retries,
+cache fallbacks and model switching; the composer explains model outages with links to
+static pages. No service probes spend model credits. Current playback never falls back
+to expired data; recent activity and authored content have independently configurable
+stale windows. Last-good source caches remain per-instance and can be empty after a
+cold start. Model Armor retains its existing optional input screening/fail-open behavior.
+
+The workspace uses locally bundled IBM Plex Mono. Dashed provenance paths slowly flow
+from retained records toward their source while respecting reduced-motion preferences.
+
+Observation inspectors offer **Expand into connected nodes**. This asks the agent to
+refine an aggregate using its retained evidence: separate entities, dated observation
+groups, and source-tool connections. Stable service IDs share the same entity between
+groups (for example Skyrim in both recent and most-played Steam lists). Graph queries
+accept exact record IDs; refining an old snapshot preserves its original provenance.

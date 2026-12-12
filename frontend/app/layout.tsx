@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./globals.css";
 import Nav from "@/components/nav/Nav";
 

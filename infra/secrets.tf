@@ -1,5 +1,6 @@
 locals {
   secret_ids = [
+    "gateway-shared-secret",
     "anthropic-api-key",
     "openai-api-key",
     "google-api-key",
@@ -20,9 +21,10 @@ locals {
   # runtime only the selected provider and connected integrations.
   backend_secret_env = merge(
     { "RESEND_API_KEY" = "resend-api-key" },
-    var.llm_provider == "anthropic" ? { "ANTHROPIC_API_KEY" = "anthropic-api-key" } : {},
-    var.llm_provider == "openai" ? { "OPENAI_API_KEY" = "openai-api-key" } : {},
-    var.llm_provider == "google_genai" ? { "GOOGLE_API_KEY" = "google-api-key" } : {},
+    var.gateway_required ? { "GATEWAY_SHARED_SECRET" = "gateway-shared-secret" } : {},
+    contains([var.llm_provider, var.fallback_provider], "anthropic") ? { "ANTHROPIC_API_KEY" = "anthropic-api-key" } : {},
+    contains([var.llm_provider, var.fallback_provider], "openai") ? { "OPENAI_API_KEY" = "openai-api-key" } : {},
+    contains([var.llm_provider, var.fallback_provider], "google_genai") ? { "GOOGLE_API_KEY" = "google-api-key" } : {},
     contains(var.enabled_integrations, "github") ? { "GITHUB_TOKEN" = "github-token" } : {},
     contains(var.enabled_integrations, "firecrawl") ? { "FIRECRAWL_API_KEY" = "firecrawl-api-key" } : {},
     contains(var.enabled_integrations, "steam") ? { "STEAM_API_KEY" = "steam-api-key" } : {},

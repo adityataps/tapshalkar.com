@@ -16,6 +16,7 @@ async def timeline(request: Request):
         settings.website_repo,
         settings.github_token,
         settings.content_cache_seconds,
+        settings.content_stale_seconds,
     )
     try:
         data = await loader.timeline()

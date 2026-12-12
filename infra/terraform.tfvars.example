@@ -17,3 +17,21 @@ use_github_pages = false
 # Set sensitive tokens via env vars instead of committing here:
 # export TF_VAR_cloudflare_api_token="..."
 # export TF_VAR_github_token="..."         # needs actions_variables:write scope
+
+# Gateway policy is configured in gateway/wrangler.jsonc (POLICY_JSON).
+gateway_required = true
+gateway_url = "https://api.tapshalkar.com"
+fallback_provider = "" # e.g. openai; optional
+fallback_model = ""
+agent_runtime_settings = {
+  RUN_TIMEOUT_SECONDS = "90"
+  RUN_OUTPUT_TOKENS = "4000"
+  MAX_TOOL_ROUNDS = "4"
+  MAX_TOOL_CALLS = "8"
+  # Required before production calls: set current prices for your chosen models.
+  # LLM_INPUT_USD_PER_MILLION = "..."
+  # LLM_OUTPUT_USD_PER_MILLION = "..."
+  # FALLBACK_INPUT_USD_PER_MILLION = "..."
+  # FALLBACK_OUTPUT_USD_PER_MILLION = "..."
+  OWNER_ALERT_EMAIL = "aditya@tapshalkar.com"
+}

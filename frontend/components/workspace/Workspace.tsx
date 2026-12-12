@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { apiUrl, type ConversationGraph, type GraphNode, type Message, type Span, type TraceRun } from "@/lib/agent";
+import { apiUrl, type ConversationGraph, type GraphNode, type Message, type Span, type TraceRun, type ServiceStatus, type ModelInfo } from "@/lib/agent";
 import { canPersist, getServerSnapshot, getSnapshot, subscribe, updateBrowser } from "@/lib/browser-store";
 import { clearBrowserState, forgetNode, mergeConversationGraph, startNewConversation, requestFor, STORAGE_KEY } from "@/lib/storage";
 import { readEvents } from "@/lib/sse";
@@ -17,17 +18,22 @@ function finishTrace(run: TraceRun, status: string, now: number): TraceRun {
   return { ...run, status, duration_ms: elapsed, spans: run.spans.map(span => span.status === "running"
     ? { ...span, status: status === "cancelled" ? "cancelled" : "error", end_ms: elapsed, duration_ms: Math.max(0, elapsed - span.start_ms) } : span) };
 }
-async function fetchTopology(signal?: AbortSignal): Promise<ConversationGraph> {
-  const response = await fetch(apiUrl("topology"), { signal });
+async function fetchTopology(signal?: AbortSignal): Promise<{ graph: ConversationGraph; services?: ServiceStatus[]; model?: ModelInfo }> {
+  const response = await fetch(apiUrl("topology"), { signal, credentials: "include" });
   if (!response.ok) throw new Error();
   const result = await response.json();
   if (!Array.isArray(result.graph?.nodes)) throw new Error();
-  return result.graph;
+  return result;
 }
 
 export default function Workspace() {
   const memory = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const [topology, setTopology] = useState<ConversationGraph | null>(null);
+  const [services, setServices] = useState<ServiceStatus[]>([]);
+  const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
+  const [serviceClock, setServiceClock] = useState(0);
+  const [retryAt, setRetryAt] = useState(0);
+  const [backupActive, setBackupActive] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [input, setInput] = useState("");
   const [pending, setPending] = useState<{ id: string; conversationId: string; text: string } | null>(null);
@@ -57,7 +63,37 @@ export default function Workspace() {
     });
   }, [messages, runs]);
 
-  const receiveTopology = useCallback((value: ConversationGraph) => { setTopology(value); setConnectionError(""); }, []);
+  const receiveTopology = useCallback((value: { graph: ConversationGraph; services?: ServiceStatus[]; model?: ModelInfo }) => {
+    setTopology(value.graph); setServices(value.services ?? []); setModelInfo(value.model ?? null); setServiceClock(Date.now()); setConnectionError("");
+  }, []);
+  const receiveServices = useCallback((values: ServiceStatus[]) => {
+    setServices(previous => [...new Map([...previous, ...values].map(service => [service.service, service])).values()]); setServiceClock(Date.now());
+    if (values.some(service => service.service === `Model:${modelInfo?.provider}:${modelInfo?.name}` && service.state === "healthy")) setBackupActive(false);
+  }, [modelInfo]);
+  const deferRetry = useCallback((seconds: number) => {
+    const now = Date.now(); setServiceClock(now); setRetryAt(now + Math.min(seconds, 3600) * 1000);
+  }, []);
+  const refreshServices = useCallback(async () => {
+    try { const response = await fetch(apiUrl("status"), { credentials: "include" });
+      if (response.ok) receiveServices((await response.json()).services ?? []);
+    } catch { /* Preserve the last observed status during network outages. */ }
+  }, [receiveServices]);
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = setInterval(() => { const now = Date.now(); setServiceClock(now); if (now >= retryAt) setRetryAt(0); }, 1000);
+    return () => clearInterval(timer);
+  }, [retryAt]);
+  useEffect(() => {
+    if (!services.some(service => ["unavailable", "reconnect_required", "degraded"].includes(service.state))) return;
+    const timer = setInterval(() => { setServiceClock(Date.now()); if (document.visibilityState === "visible") void refreshServices(); }, 15000);
+    return () => clearInterval(timer);
+  }, [services, refreshServices]);
+  const cooling = (key: string) => services.some(service => service.service === key && ["unavailable", "reconnect_required"].includes(service.state) && (service.state === "reconnect_required" || (service.retry_at ?? 0) * 1000 > serviceClock));
+  const primaryCooling = modelInfo ? cooling(`Model:${modelInfo.provider}:${modelInfo.name}`) : false;
+  const fallbackConfigured = !!(modelInfo?.fallback_provider && modelInfo?.fallback_name);
+  const fallbackCooling = modelInfo ? cooling(`Model:${modelInfo.fallback_provider}:${modelInfo.fallback_name}`) : false;
+  const unavailable = primaryCooling && (!fallbackConfigured || fallbackCooling);
+  const usingBackup = backupActive || primaryCooling && fallbackConfigured && !fallbackCooling;
   const topologyError = useCallback((error: unknown) => {
     if (!(error instanceof Error && error.name === "AbortError")) setConnectionError("The live tools are unavailable. You can retry the connection or browse the timeline and writing.");
   }, []);
@@ -131,7 +167,7 @@ export default function Workspace() {
   const send = async (text: string) => {
     text = text.trim();
     const state = getSnapshot();
-    if (!text || text.length > 4000 || !state || active.current) return;
+    if (!text || text.length > 4000 || !state || active.current || unavailable || retryAt > serviceClock) return;
     const conversationId = state.active_id, assistantId = crypto.randomUUID();
     const user: Message = { id: crypto.randomUUID(), role: "user", content: text, context_node_ids: [] };
     updateBrowser(previous => ({ ...previous, conversations: previous.conversations.map(c => c.id === conversationId
@@ -148,12 +184,21 @@ export default function Workspace() {
       const snapshot = getSnapshot();
       if (!snapshot) throw new Error("Browser memory is unavailable.");
       const response = await fetch(apiUrl("chat"), { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestFor(snapshot, conversationId)), signal: controller.signal });
-      if (!response.ok || !response.body) throw new Error(response.status === 429
-        ? "Too many requests. Please wait a minute and try again." : "The response could not start. Please try again.");
+        body: JSON.stringify(requestFor(snapshot, conversationId)), signal: controller.signal, credentials: "include" });
+      if (!response.ok || !response.body) {
+        const failure = await response.json().catch(() => null);
+        const wait = Number(failure?.retry_after ?? response.headers.get("Retry-After"));
+        if (wait > 0 && Number.isFinite(wait)) deferRetry(wait);
+        throw new Error(typeof failure?.message === "string" ? failure.message : response.status === 429
+          ? "Too many requests. Please wait a minute and try again." : "The response could not start. Please try again.");
+      }
       for await (const event of readEvents(response.body)) {
         if (generation.current !== currentGeneration || active.current?.id !== assistantId) break;
-        if (event.type === "run_start") {
+        if (event.type === "service_status") receiveServices(event.services);
+        else if (event.type === "service_event") {
+          if (event.action === "fallback") setBackupActive(true);
+          setRuns(previous => ({ ...previous, [assistantId]: { ...previous[assistantId], events: [...(previous[assistantId].events ?? []), event] } }));
+        } else if (event.type === "run_start") {
           updateBrowser(current => mergeConversationGraph(current, conversationId, event.graph));
           const startedAt = performance.now();
           setRuns(previous => ({ ...previous, [assistantId]: { ...previous[assistantId], id: event.run_id, started_at: startedAt } }));
@@ -175,7 +220,9 @@ export default function Workspace() {
             event.nodes.forEach(n => nodes.set(n.id, n)); event.edges.forEach(e => edges.set(e.id, e));
             return mergeConversationGraph(current, conversationId, { nodes: [...nodes.values()], edges: [...edges.values()] });
           });
-        } else if (event.type === "error") errors.push(event.message);
+        } else if (event.type === "error") {
+          errors.push(event.message); if (event.failure?.retry_after) deferRetry(event.failure.retry_after);
+        }
         else if (event.type === "done") {
           complete = true; successful = event.status === "success"; contextIds = event.context_node_ids;
           updateBrowser(current => mergeConversationGraph(current, conversationId, event.graph));
@@ -194,7 +241,7 @@ export default function Workspace() {
         appendMessage(conversationId, { id: assistantId, role: "assistant", content: content.slice(0, 12000), context_node_ids: contextIds, excluded: !successful });
         const endedAt = performance.now();
         setRuns(previous => ({ ...previous, [assistantId]: finishTrace(previous[assistantId], complete ? previous[assistantId].status : "error", endedAt) }));
-        active.current = null; setPending(null);
+        active.current = null; setPending(null); void refreshServices();
       }
     }
   };
@@ -236,12 +283,16 @@ export default function Workspace() {
           </article>;
         })}
       </div>
+      {(unavailable || usingBackup || retryAt > serviceClock) && <div className="model-notice" role="status">
+        {unavailable ? <>Chat is temporarily unavailable. You can still browse <Link href="/about/">About</Link>, <Link href="/timeline/">Timeline</Link>, <a href="https://adityataps.github.io/resume/Resume_Aditya_Tapshalkar.pdf">Resume</a>, and <Link href="/blog/">Writing</Link>.</>
+          : retryAt > serviceClock ? "Chat is taking a short break. Please try again shortly." : "Using a backup model while the primary service recovers."}
+      </div>}
       <form className="chat-composer" onSubmit={event => { event.preventDefault(); void send(input); }}>
         <label htmlFor="chat-message" className="sr-only">Your message</label>
         <textarea id="chat-message" value={input} maxLength={4000} rows={2} placeholder="Ask me something…" disabled={!memory}
           onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(input); } }} />
         <div className="composer-bottom"><span>{input.length > 3500 ? `${input.length}/4000` : "Enter to send · Shift + Enter for a new line"}</span>
-          {pending ? <button type="button" className="send-button" onClick={stop}>Stop</button> : <button className="send-button" type="submit" disabled={!memory || !input.trim()}>Send</button>}</div>
+          {pending ? <button type="button" className="send-button" onClick={stop}>Stop</button> : <button className="send-button" type="submit" disabled={!memory || !input.trim() || unavailable || retryAt > serviceClock}>Send</button>}</div>
       </form>
       {notice && <p className="inline-notice" role="status">{notice}</p>}
       <div className="memory-footer"><p>{canPersist() ? "Your 12 most recent conversations stay in this browser. Traces last for this visit." : "Browser storage is unavailable. Memory will last for this visit."}</p>
@@ -250,7 +301,7 @@ export default function Workspace() {
     </section>
     <aside className="workspace-aside"><DetailsTabs view={detailView} onChange={changeView}
       nodeCount={graph.nodes.length} stepCount={currentTrace?.run.spans.length ?? 0} running={!!pending}
-      graph={<GraphPanel graph={graph} spans={spans} focusedSpan={focusedSpan} selectedNode={selectedNode} active={detailView === "graph"}
+      graph={<GraphPanel services={services} graph={graph} onExpand={!pending && !unavailable ? node => { void send(`Expand the observation "${node.label}" (ID: ${node.id}) into individual Entity nodes with appropriate Observation groups and interconnections. Reuse the recorded data and stable provider IDs; connect the items and groups to the original source tool. Preserve provenance and dates, share entities across groups, and shorten the original aggregate into a snapshot summary. Look up the full record with query_graph first. Only fetch external data if the recorded details are insufficient.`); } : undefined} spans={spans} focusedSpan={focusedSpan} selectedNode={selectedNode} active={detailView === "graph"}
         onSelectNode={node => { setSelectedNodeId(node?.id ?? null); setSelectedSpanId(null); }} onForget={forget}
         onHoverEdge={setHoveredEdge} onSelectEdge={inspectEdge} />}
       trace={<TracePanel entries={traceEntries} selectedId={selectedTraceId} focusedSpan={focusedSpan} selectedSpanId={selectedSpanId} active={detailView === "trace"}

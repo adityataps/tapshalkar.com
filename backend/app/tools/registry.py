@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.schema import ConversationGraph, GraphEdge, GraphNode, GraphPatch
 from app.config import Settings
-from app.tools.cache import AsyncTTLCache
+from app.tools.cache import AsyncTTLCache, cache_metadata
 from app.tools.content import GitContentLoader
 from app.tools.providers import Providers, observation
 
@@ -150,6 +150,7 @@ def create_registry(
         cfg.website_repo,
         cfg.github_token,
         cfg.content_cache_seconds,
+        cfg.content_stale_seconds,
     )
 
     async def career(query=""):
@@ -169,6 +170,7 @@ def create_registry(
             **observation("Git-backed timeline", entries[:12]),
             "sources": result["sources"],
             "warnings": result["warnings"],
+            **cache_metadata(result),
         }
 
     async def writing(query=""):
@@ -182,12 +184,15 @@ def create_registry(
         ]
         return {
             **observation("Writing", posts[:4]),
-            "cache_status": result["cache_status"],
+            **cache_metadata(result),
         }
 
     async def bio():
         result = await content.website_content()
-        return observation("Authored biography", result["bio"][:6000])
+        return {
+            **observation("Authored biography", result["bio"][:6000]),
+            **cache_metadata(result),
+        }
 
     spotify = all(
         (cfg.spotify_client_id, cfg.spotify_client_secret, cfg.spotify_refresh_token)

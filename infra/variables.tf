@@ -127,3 +127,47 @@ variable "publish_agent_backend" {
   type        = bool
   default     = false
 }
+
+variable "fallback_provider" {
+  description = "Optional backup provider; blank disables automatic failover"
+  type        = string
+  default     = ""
+  validation {
+    condition     = contains(["", "anthropic", "openai", "google_genai"], var.fallback_provider)
+    error_message = "Choose a supported provider or leave blank."
+  }
+}
+variable "fallback_model" {
+  type        = string
+  default     = ""
+  description = "Model ID for the optional backup provider"
+}
+variable "gateway_required" {
+  type        = bool
+  default     = true
+  description = "Require signed Cloudflare gateway calls; disable only for local development"
+}
+variable "gateway_url" {
+  type        = string
+  default     = "https://api.tapshalkar.com"
+  description = "Cloudflare API gateway URL; also used for authenticated coordinator RPC"
+}
+variable "backend_request_concurrency" {
+  type        = number
+  default     = 16
+  description = "Per-instance HTTP concurrency; strict chat concurrency lives in the gateway"
+}
+variable "agent_runtime_settings" {
+  type        = map(string)
+  default     = {}
+  description = "Additional nonsecret backend settings: prices, token budgets, timeouts, retries, cache freshness and owner alert email. Credentials belong in Secret Manager."
+  validation {
+    condition = alltrue([for key in keys(var.agent_runtime_settings) : contains([
+      "LLM_MAX_TOKENS", "LLM_TIMEOUT_SECONDS", "LLM_INPUT_USD_PER_MILLION", "LLM_OUTPUT_USD_PER_MILLION",
+      "FALLBACK_BASE_URL", "FALLBACK_INPUT_USD_PER_MILLION", "FALLBACK_OUTPUT_USD_PER_MILLION",
+      "RUN_TIMEOUT_SECONDS", "RUN_OUTPUT_TOKENS", "MODEL_INPUT_TOKEN_LIMIT", "MAX_TOOL_ROUNDS", "MAX_TOOL_CALLS", "TOOL_CONCURRENCY", "TOOL_TIMEOUT_SECONDS",
+      "PROVIDER_RETRIES", "RETRY_BASE_SECONDS", "RECENT_STALE_SECONDS", "CONTENT_STALE_SECONDS", "OWNER_ALERT_EMAIL", "ALERT_FROM_EMAIL"
+    ], key)])
+    error_message = "Only supported nonsecret runtime settings belong in this map."
+  }
+}

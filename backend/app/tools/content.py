@@ -82,7 +82,9 @@ def normalize_entry(
                 degree = re.sub(r"[*_`\\]", "", line[2 : found.start()]).strip()
                 synthetic = (
                     "---\n"
-                    + yaml.safe_dump({"title": degree, "subtitle": organization, "dates": found[0]})
+                    + yaml.safe_dump(
+                        {"title": degree, "subtitle": organization, "dates": found[0]}
+                    )
                     + "---\n"
                 )
                 identity = hashlib.sha256(
@@ -90,7 +92,12 @@ def normalize_entry(
                 ).hexdigest()[:10]
                 entries.extend(
                     normalize_entry(
-                        synthetic, f"{entry_id}-{identity}", category, owner, commit, url
+                        synthetic,
+                        f"{entry_id}-{identity}",
+                        category,
+                        owner,
+                        commit,
+                        url,
                     )
                 )
         if entries:
@@ -98,8 +105,14 @@ def normalize_entry(
     dates = str(data.get("dates", ""))
     parts = re.split(r"\s*(?:–|—|\s-\s|\sto\s)\s*", dates, maxsplit=1)
     start = date_value(data.get("start")) or date_value(parts[0])
-    is_current = len(parts) > 1 and parts[1].strip().lower() in {"present", "current", "now"}
-    end = date_value(data.get("end")) or (date_value(parts[1]) if len(parts) > 1 else start)
+    is_current = len(parts) > 1 and parts[1].strip().lower() in {
+        "present",
+        "current",
+        "now",
+    }
+    end = date_value(data.get("end")) or (
+        date_value(parts[1]) if len(parts) > 1 else start
+    )
     if len(parts) == 1 and data.get("start") and "end" in data and data["end"] is None:
         is_current = True
     return [
@@ -130,6 +143,7 @@ class GitContentLoader:
         website_repo: str = "adityataps/tapshalkar.com",
         token: str = "",
         ttl: int = 300,
+        stale_ttl: int = 604800,
     ):
         self.client, self.cache = client, cache
         self.resume_repo, self.website_repo = resume_repo, website_repo
@@ -139,12 +153,19 @@ class GitContentLoader:
         }
         if token:
             self.headers["Authorization"] = f"Bearer {token}"
-        self.ttl = ttl
+        self.ttl, self.stale_ttl = ttl, stale_ttl
 
-    async def get(self, repo: str, path: str, raw: bool = False, **params) -> httpx.Response:
-        headers = {**self.headers, **({"Accept": "application/vnd.github.raw+json"} if raw else {})}
+    async def get(
+        self, repo: str, path: str, raw: bool = False, **params
+    ) -> httpx.Response:
+        headers = {
+            **self.headers,
+            **({"Accept": "application/vnd.github.raw+json"} if raw else {}),
+        }
         response = await self.client.get(
-            f"https://api.github.com/repos/{repo}/{path}", params=params, headers=headers
+            f"https://api.github.com/repos/{repo}/{path}",
+            params=params,
+            headers=headers,
         )
         response.raise_for_status()
         if len(response.content) > 2_000_000:
@@ -169,7 +190,9 @@ class GitContentLoader:
         async def load():
             repo = self.resume_repo
             sha, paths = await self.revision(repo)
-            profile = yaml.safe_load(await self.read(repo, "profiles/default.yaml", sha))
+            profile = yaml.safe_load(
+                await self.read(repo, "profiles/default.yaml", sha)
+            )
             selected: dict[str, str] = {}
             for section in profile.get("sections", []):
                 name = str(section.get("title", "")).lower()
@@ -186,7 +209,9 @@ class GitContentLoader:
                     for entry_id in section.get("entries", []):
                         selected[str(entry_id)] = category
             if not selected:
-                raise ValueError("Resume profile has no education or experience entries")
+                raise ValueError(
+                    "Resume profile has no education or experience entries"
+                )
             available = {
                 p.rsplit("/", 1)[-1][:-3]: p
                 for p in paths
@@ -195,11 +220,15 @@ class GitContentLoader:
             if any(key not in available for key in selected):
                 raise ValueError("Resume profile references a missing entry")
             ids = list(selected)
-            texts = await asyncio.gather(*(self.read(repo, available[key], sha) for key in ids))
+            texts = await asyncio.gather(
+                *(self.read(repo, available[key], sha) for key in ids)
+            )
             entries = []
             for key, raw in zip(ids, texts):
                 url = f"https://github.com/{repo}/blob/{sha}/{available[key]}"
-                entries.extend(normalize_entry(raw, key, selected[key], "resume", sha, url))
+                entries.extend(
+                    normalize_entry(raw, key, selected[key], "resume", sha, url)
+                )
             return {
                 "entries": entries,
                 "source": repo,
@@ -207,7 +236,9 @@ class GitContentLoader:
                 "observed_at": datetime.now(timezone.utc).isoformat(),
             }
 
-        return await self.cache.get(f"resume:{self.resume_repo}", load, self.ttl)
+        return await self.cache.get(
+            f"resume:{self.resume_repo}", load, self.ttl, stale_ttl=self.stale_ttl
+        )
 
     async def website_content(self) -> dict:
         async def load():
@@ -275,22 +306,35 @@ class GitContentLoader:
                 "observed_at": datetime.now(timezone.utc).isoformat(),
             }
 
-        return await self.cache.get(f"website:{self.website_repo}", load, self.ttl)
+        return await self.cache.get(
+            f"website:{self.website_repo}", load, self.ttl, stale_ttl=self.stale_ttl
+        )
 
     async def timeline(self) -> dict:
         resume, website = await asyncio.gather(
             self.resume_entries(), self.website_content(), return_exceptions=True
         )
-        entries, sources, errors = [], [], []
+        entries, sources, errors, usable, failures = [], [], [], [], []
         for name, result in [("resume", resume), ("website", website)]:
             if isinstance(result, Exception):
                 errors.append(f"{name} content is temporarily unavailable")
+                from app.resilience.services import classify
+
+                failures.append(classify(result, "GitHub").public())
             else:
+                usable.append(result)
+                if result.get("cache_failure"):
+                    failures.append(result["cache_failure"])
                 entries.extend(result["entries"])
                 sources.append(
                     {
                         k: result[k]
-                        for k in ("source", "source_commit", "observed_at", "cache_status")
+                        for k in (
+                            "source",
+                            "source_commit",
+                            "observed_at",
+                            "cache_status",
+                        )
                     }
                 )
         if not sources:
@@ -302,4 +346,15 @@ class GitContentLoader:
             ),
             reverse=True,
         )
-        return {"entries": entries, "sources": sources, "warnings": errors}
+        statuses = [item.get("cache_status", "miss") for item in usable]
+        metadata = {
+            "cache_status": "stale"
+            if failures or "stale" in statuses
+            else "miss"
+            if "miss" in statuses
+            else "hit",
+            "observed_at": min(item["observed_at"] for item in usable),
+        }
+        if failures:
+            metadata["cache_failure"] = failures[0]
+        return {"entries": entries, "sources": sources, "warnings": errors, **metadata}

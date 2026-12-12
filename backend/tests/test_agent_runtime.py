@@ -558,3 +558,65 @@ async def test_rejected_preference_patch_does_not_partially_mutate_memory():
         len([n for n in events[-1]["graph"]["nodes"] if n["scope"] == "browser"]) == 20
     )
     assert not any(e["type"] == "graph_patch" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_existing_observation_can_be_refined_without_losing_old_evidence():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    original = {
+        "id": "observation:games",
+        "kind": "observation",
+        "label": "Games snapshot",
+        "source_ids": ["span:previous-run"],
+    }
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "update_graph",
+                        "id": "refine",
+                        "args": {
+                            "nodes": [
+                                {
+                                    "id": "observation:games",
+                                    "kind": "observation",
+                                    "label": "Steam snapshot",
+                                    "description": "See connected games.",
+                                },
+                                {
+                                    "id": "entity:steam:489830",
+                                    "kind": "entity",
+                                    "label": "Skyrim Special Edition",
+                                    "source_ids": ["observation:games"],
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "includes:skyrim",
+                                    "source": "observation:games",
+                                    "target": "entity:steam:489830",
+                                    "relation": "includes",
+                                }
+                            ],
+                        },
+                    }
+                ],
+            ),
+            AIMessageChunk(content="Expanded."),
+        ]
+    )
+    events = await collect(
+        ChatRequest(
+            messages=[{"role": "user", "content": "Expand this snapshot"}],
+            graph={"nodes": [original]},
+        ),
+        ToolRegistry(),
+        model,
+    )
+    patch = next(e for e in events if e["type"] == "graph_patch")
+    assert patch["nodes"][0]["source_ids"] == ["span:previous-run"]
+    assert events[-1]["status"] == "success"

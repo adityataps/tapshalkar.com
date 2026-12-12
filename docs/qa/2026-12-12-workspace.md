@@ -41,3 +41,19 @@ the isolated QA frontend on port 3011 without changing production CORS configura
 
 Desktop, mobile, graph, trace and tooltip screenshots were inspected locally under
 `frontend/test-results/` (ignored generated artifacts).
+
+## Integrated follow-up
+
+After the isolated QA commit was applied to the main worktree, the complete browser
+suite additionally covers model fallback, cached tool outages, all-model-unavailable
+composer behavior, and stopping status polls after admission cooldown. A local actual
+Worker/Durable Object test covers RPC authorization, origin signatures, streamed
+forwarding and shared admission limits. New backend regressions cover shared budgets,
+circuit recovery, wrapped Google errors, authored cache provenance, production bypass
+and replay rejection, deadlines, missing prices and historical observation refinement.
+
+IBM Plex Mono is bundled in the export; the browser confirms the font loaded. Native
+canvas measurement confirms9px dashes/5px gaps and6px/s reverse evidence flow. Updated
+viewport/font checks include390×844 and320×568; streaming/reduced-motion/timeline
+checks were repeated after integration. Device Safari/touch/keyboard testing remains
+unverified. No production deployment or paid-model test requests were performed.

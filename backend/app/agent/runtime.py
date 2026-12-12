@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import time
 from typing import Annotated, TypedDict
 from uuid import uuid4
@@ -10,6 +11,7 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
     message_chunk_to_message,
+    message_to_dict,
 )
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
@@ -28,6 +30,8 @@ from app.agent.schema import ChatRequest, GraphPatch
 from app.config import Settings
 from app.core.model_armor import shield
 from app.tools.registry import ToolRegistry, register_memory_tools
+from app.resilience.coordinator import LocalCoordinator
+from app.resilience.services import ServiceManager, ProviderFailure, classify
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,17 @@ Record source_ids from the source call's observation_id or existing graph nodes.
 observations a truthful observed_at and a short expires_at for live activity. Link related
 nodes using edges. Keep the graph focused. Write graph changes before the final answer.
 The server connects retained records to their source tools (or to you for direct context).
+When retaining a list, create separate Entity nodes for its useful individual items rather
+than packing all items into one description. Reuse provider identifiers (for example
+entity:steam:<app_id>), so the same game/artist/project can belong to multiple groups.
+Use compact Observation nodes for dated groups such as Recently played and Most played,
+with includes edges to item entities. Include evidence/group IDs and the source Tool ID
+in source_ids; retain dates and relevant per-item statistics in entity details. For Steam,
+Skyrim appearing in recent and all-time results is one entity linked to both groups and
+to Gaming, not duplicate games. Keep graph updates within per-patch limits; use multiple
+small update_graph calls when needed. When asked to expand an existing observation,
+read its full details with query_graph, reuse its evidence, and connect granular records.
+Refine the old node into a short snapshot/group summary without discarding its ancestry.
 The initial index is bounded; use query_graph for omitted nodes and complete details.
 
 Save only explicit visitor preferences as Context with scope=browser, preference_key,
@@ -122,9 +137,24 @@ class Events:
 
 
 async def run_chat_stream(
-    request: ChatRequest, settings: Settings, registry: ToolRegistry, model=None
+    request: ChatRequest,
+    settings: Settings,
+    registry: ToolRegistry,
+    model=None,
+    *,
+    services=None,
+    lease_id=None,
+    fallback_model=None,
 ):
     events = Events()
+    deadline = asyncio.get_running_loop().time() + settings.run_timeout_seconds
+    services = services or ServiceManager(settings, LocalCoordinator(settings))
+    if lease_id is None:
+        admission = await services.coordinator.call(
+            "admit", {"kind": "chat", "visitor": events.run_id, "ip": events.run_id}
+        )
+        lease_id = admission["lease_id"]
+    output_used, visible_output, using_fallback = 0, False, False
     graph = request.graph.model_copy(deep=True)
     sources: dict[str, dict] = {}
     source_nodes: dict[str, str] = {}
@@ -145,13 +175,16 @@ async def run_chat_stream(
                 {n.id for n in graph.nodes} | {n.id for n in patch.nodes} | set(sources)
             )
             for node in patch.nodes:
-                if any(sid not in known for sid in node.source_ids):
+                old = next((n for n in graph.nodes if n.id == node.id), None)
+                inherited = set(old.source_ids if old else [])
+                if any(
+                    sid not in known and sid not in inherited for sid in node.source_ids
+                ):
                     raise ValueError(
                         "Graph provenance must reference an existing node or retrieved source"
                     )
-                if node.kind == "observation" and not node.source_ids:
+                if node.kind == "observation" and not node.source_ids and not inherited:
                     raise ValueError("An observation must reference a retrieved source")
-                old = next((n for n in graph.nodes if n.id == node.id), None)
                 node.source_message_ids = list(
                     dict.fromkeys(
                         [
@@ -212,47 +245,191 @@ async def run_chat_stream(
                     }
                 )
                 return
-        llm = (model or create_model(settings)).bind_tools(
-            [spec.model_tool() for spec in registry.tools.values() if spec.available]
-        )
+        tool_definitions = [
+            spec.model_tool() for spec in registry.tools.values() if spec.available
+        ]
         system = SystemMessage(SYSTEM.format(memory=memory_index(graph)))
 
         async def agent(state: State):
-            nonlocal last_model_span
+            nonlocal last_model_span, output_used, visible_output, using_fallback
             writer = get_stream_writer()
-            span = events.start(
-                settings.llm_model or "Agent model",
-                "model",
-                "agent:aditya",
-                input={
-                    "provider": settings.llm_provider,
-                    "message_count": len(state["messages"]),
-                    "context_node_ids": [
-                        n.id for n in graph.nodes if n.scope != "application"
-                    ],
-                },
-            )
-            last_model_span = span
-            full = None
-            async with asyncio.timeout(settings.llm_timeout_seconds):
-                async for chunk in llm.astream([system, *state["messages"]]):
-                    full = chunk if full is None else full + chunk
-                    text = chunk.text
-                    if text:
-                        writer({"type": "text", "delta": text})
-            if full is None or full.invalid_tool_calls:
-                raise ValueError("The model returned an incomplete response")
-            message = message_chunk_to_message(full)
-            writer(
-                events.end(
-                    span,
-                    output={"tool_calls": [c["name"] for c in message.tool_calls]},
-                    usage=getattr(full, "usage_metadata", None),
+            while True:
+                cfg = (
+                    settings.model_copy(
+                        update={
+                            "llm_provider": settings.fallback_provider,
+                            "llm_model": settings.fallback_model,
+                            "llm_base_url": settings.fallback_base_url,
+                        }
+                    )
+                    if using_fallback
+                    else settings
                 )
-            )
-            return {"messages": [message], "rounds": state["rounds"] + 1}
+                service = f"Model:{cfg.llm_provider or 'configured'}:{cfg.llm_model or 'default'}"
+                remaining = settings.run_output_tokens - output_used
+                if remaining < 1:
+                    raise ProviderFailure(service, "budget_exhausted")
+                span = events.start(
+                    cfg.llm_model or "Agent model",
+                    "model",
+                    "agent:aditya",
+                    input={
+                        "provider": cfg.llm_provider,
+                        "message_count": len(state["messages"]),
+                        "context_node_ids": [
+                            n.id for n in graph.nodes if n.scope != "application"
+                        ],
+                    },
+                )
+                last_model_span = span
 
-        semaphore = asyncio.Semaphore(4)
+                async def invoke():
+                    nonlocal visible_output, output_used
+                    attempt_max_output = min(
+                        cfg.llm_max_tokens, settings.run_output_tokens - output_used
+                    )
+                    if attempt_max_output < 1:
+                        raise ProviderFailure(service, "budget_exhausted")
+                    # UTF-8 byte count plus message/schema overhead conservatively bounds tokens.
+                    estimated_input = (
+                        len(
+                            json.dumps(
+                                [
+                                    system.content,
+                                    *[message_to_dict(m) for m in state["messages"]],
+                                    tool_definitions,
+                                ],
+                                default=str,
+                            ).encode()
+                        )
+                        + 1024
+                    )
+                    if estimated_input > settings.model_input_token_limit:
+                        raise ProviderFailure(service, "budget_exhausted")
+                    prices = (
+                        (
+                            settings.fallback_input_usd_per_million,
+                            settings.fallback_output_usd_per_million,
+                        )
+                        if using_fallback
+                        else (
+                            settings.llm_input_usd_per_million,
+                            settings.llm_output_usd_per_million,
+                        )
+                    )
+                    if (
+                        settings.gateway_required
+                        or settings.budget_daily_usd
+                        or settings.budget_monthly_usd
+                    ) and not all(prices):
+                        raise ProviderFailure(service, "configuration_error")
+                    amount = math.ceil(
+                        estimated_input * (prices[0] or 0)
+                        + attempt_max_output * (prices[1] or 0)
+                    )
+                    reservation = await services.coordinator.call(
+                        "reserve", {"lease_id": lease_id, "amount": amount}
+                    )
+                    full, actual = None, None
+                    try:
+                        selected = (
+                            fallback_model if using_fallback else model
+                        ) or create_model(
+                            cfg.model_copy(
+                                update={"llm_max_tokens": attempt_max_output}
+                            )
+                        )
+                        llm = selected.bind_tools(tool_definitions)
+                        async with asyncio.timeout(settings.llm_timeout_seconds):
+                            async for chunk in llm.astream(
+                                [system, *state["messages"]]
+                            ):
+                                full = chunk if full is None else full + chunk
+                                if chunk.text:
+                                    visible_output = True
+                                    writer({"type": "text", "delta": chunk.text})
+                        if full is None or full.invalid_tool_calls:
+                            raise ValueError(
+                                "The model returned an incomplete response"
+                            )
+                        usage = getattr(full, "usage_metadata", None) or {}
+                        output_used += usage.get("output_tokens", attempt_max_output)
+                        if (
+                            isinstance(usage.get("input_tokens"), int)
+                            and isinstance(usage.get("output_tokens"), int)
+                            and all(prices)
+                        ):
+                            actual = math.ceil(
+                                usage["input_tokens"] * prices[0]
+                                + usage["output_tokens"] * prices[1]
+                            )
+                        return full
+                    except Exception as error:
+                        output_used += attempt_max_output
+                        failure = classify(error, service)
+                        if visible_output:
+                            failure.retryable = False
+                        raise failure from None
+                    finally:
+                        try:
+                            await asyncio.shield(
+                                services.coordinator.call(
+                                    "settle",
+                                    {
+                                        "reservation_id": reservation["reservation_id"],
+                                        "actual": actual,
+                                    },
+                                )
+                            )
+                        except Exception:
+                            pass  # Missing settlement retains the conservative reservation.
+
+                try:
+                    full = await services.run(
+                        service,
+                        invoke,
+                        lambda event: writer(
+                            {**event, "at_ms": events.now(), "node_id": "agent:aditya"}
+                        ),
+                    )
+                    message = message_chunk_to_message(full)
+                    writer(
+                        events.end(
+                            span,
+                            output={
+                                "tool_calls": [c["name"] for c in message.tool_calls]
+                            },
+                            usage=getattr(full, "usage_metadata", None),
+                        )
+                    )
+                    return {"messages": [message], "rounds": state["rounds"] + 1}
+                except Exception as error:
+                    failure = classify(error, service)
+                    writer(events.end(span, "error", failure=failure.public()))
+                    if (
+                        not visible_output
+                        and not using_fallback
+                        and settings.fallback_provider
+                        and settings.fallback_model
+                        and failure.code
+                        not in {"budget_exhausted", "busy", "invalid_admission"}
+                    ):
+                        using_fallback = True
+                        writer(
+                            {
+                                "type": "service_event",
+                                "service": service,
+                                "action": "fallback",
+                                "at_ms": events.now(),
+                                "node_id": "agent:aditya",
+                                "target": f"Model:{settings.fallback_provider}:{settings.fallback_model}",
+                                "failure": failure.public(),
+                            }
+                        )
+                        continue
+                    raise failure from None
+
+        semaphore = asyncio.Semaphore(settings.tool_concurrency)
 
         async def tools(state: State):
             nonlocal calls_used, limit_reached
@@ -283,7 +460,22 @@ async def run_chat_stream(
                         semaphore,
                         asyncio.timeout(settings.tool_timeout_seconds),
                     ):
-                        result = await registry.execute(name, call["args"])
+                        if spec and spec.available and spec.provider != "Conversation":
+                            result = await services.run(
+                                spec.provider,
+                                lambda: registry.execute(name, call["args"]),
+                                lambda event: writer(
+                                    {
+                                        **event,
+                                        "at_ms": events.now(),
+                                        "node_id": f"tool:{name}",
+                                        "edge_id": f"uses:{name}",
+                                    }
+                                ),
+                                allow_cached=True,
+                            )
+                        else:
+                            result = await registry.execute(name, call["args"])
                     if name not in {"query_graph", "update_graph"}:
                         result = {**result, "observation_id": span}
                         sources[span] = result
@@ -300,8 +492,10 @@ async def run_chat_stream(
                     raise
                 except Exception as error:
                     logger.warning("Tool %s failed (%s)", name, type(error).__name__)
+                    failure = classify(error, spec.provider if spec else "Tool")
                     result = {
-                        "error": "Invalid graph/arguments or unavailable source. Try another relevant tool; do not invent a result."
+                        "error": failure.public(),
+                        "instruction": "Acknowledge unavailable evidence; continue with other tools. Do not invent a result.",
                     }
                     writer(events.end(span, "error", output=result))
                 return ToolMessage(
@@ -335,12 +529,13 @@ async def run_chat_stream(
         workflow.add_conditional_edges("agent", route, {"tools": "tools", END: END})
         workflow.add_edge("tools", "agent")
         compiled = workflow.compile()
-        async for event in compiled.astream(
-            {"messages": history, "rounds": 0},
-            stream_mode="custom",
-            config={"recursion_limit": settings.max_tool_rounds * 2 + 2},
-        ):
-            yield sse(event)
+        async with asyncio.timeout_at(deadline):
+            async for event in compiled.astream(
+                {"messages": history, "rounds": 0},
+                stream_mode="custom",
+                config={"recursion_limit": settings.max_tool_rounds * 2 + 2},
+            ):
+                yield sse(event)
         if limit_reached:
             status = "limit"
             yield sse(
@@ -362,7 +557,10 @@ async def run_chat_stream(
             if isinstance(error, ModelConfigurationError)
             else "I couldn't complete this response. Please try again."
         )
-        yield sse({"type": "error", "message": message})
+        failure = classify(error, "Chat")
+        if isinstance(error, (ProviderFailure, TimeoutError)):
+            message = failure.public()["message"]
+        yield sse({"type": "error", "message": message, "failure": failure.public()})
     finally:
         if status != "cancelled":
             yield sse(

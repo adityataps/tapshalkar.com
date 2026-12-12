@@ -1,0 +1,74 @@
+# Service resilience implementation
+
+Approved scope: all three additions from the architecture discussion. Keep limits,
+budgets, model/provider fallbacks configurable; push the branch, never deploy implicitly.
+Base checkpoint: 38b09c3 (pushed). Existing architecture/spec remains authoritative.
+
+## Tasks
+1. Shared operational contract, authenticated gateway, durable counters/budget leases.
+   Add local Python coordinator for dev and a Cloudflare Worker/Durable Object for
+   production. Test admission, expiry, accounting, signatures, bypass prevention.
+2. Structured provider failures, bounded retries/circuit breakers, model failover,
+   per-run limits/deadline, dated stale cache, owner incident/recovery notifications.
+   Test deterministic failures with fake providers; never spend credits in tests.
+3. Graph/trace/composer service status, deployment configuration, docs and review.
+   Preserve static export and current canvas. Verify frontend/backend/gateway suites,
+   lint/build, browser behavior, Terraform, final review, then push verified commits.
+
+## Global contracts
+Operational RPC: admit, claim, release, reserve, settle, check, report, status.
+Only counters, expiring leases/reservations and sanitized service health are durable.
+SSE adds service_status and service_event; spans carry safe structured failures.
+Gateway signs method/path/body and admission identity; backend rejects unsigned
+production API requests. Internal coordinator RPC requires the same secret.
+All deadlines, retries, cache freshness, budgets and primary/fallback models are settings.
+
+## Ledger
+- Ruling: explicit implementation/push authorization covers branch commits and pushes;
+  deployments/DNS remain staged. Costs if wrong: no production behavior changes yet.
+- Pre-flight: gateway/Python must share RPC field names and unit conventions (USD
+  microdollars, UTC window timestamps, millisecond leases); frontend consumes safe
+  service status, not provider exception text. Test parity across implementations.
+- Task 1 complete: authenticated Worker/Durable Object RPC, configurable shared admission,
+  expiring single-claim leases and conservative USD reservations. Real workerd integration
+  verifies signed origin calls, blocked private RPC, streaming and shared rejection.
+- Task 2 complete: safe failure categories, retries, shared circuit cooldown/probe,
+  model/provider failover before visible output, overall deadline, cumulative output
+  budget, input bound, freshness-specific caches, owner incident/recovery notification
+  and owner circuit reset command. No paid calls used in verification.
+- Task 3 complete: graph health/tooltips, trace activity with correlated server times,
+  fallback/outage composer notices, configurable Terraform runtime map and separately
+  gated gateway workflow. Pages remains static; no deployment/DNS mutation.
+- Separate-worktree QA: cherry-picked b59d19c (original9b2c21c) to reuse existing empty
+  conversations under repeated/stale clicks without evicting history. Full evidence in
+  docs/qa/2026-12-12-workspace.md. Checkpoint pushed before remaining implementation.
+- UI follow-ups: self-hosted IBM Plex Mono; longer9px/5px dashed provenance paths flow
+  from records toward their producer at the user-tuned6px/s. Motion changes affect only
+  dash offset and respect reduced motion. Native browser measurements verified speed,
+  font load, streaming DOM stability, cancellation, tooltips and viewport bounds.
+- Final review: one fresh read-only whole-branch review, no Critical findings. Fixed all
+  four Important findings: gateway policy JSON default expansion, cache hits falsely
+  reporting recovery, authored wrappers discarding cache provenance, wrapped Gemini
+  exceptions losing401/429 categories. Cache recovery, authored fallback and wrapped
+  errors have observed RED→GREEN regressions; actual Gemini adapter cases also pass.
+- Final Ruling: regraded perpetual admission polling and zero-time retry events as
+  Important: they impair scale-to-zero costs and the promised trace accuracy. Fixed
+  polling with a RED→GREEN browser clock test; all runtime service events now correlate
+  to their node/edge and server-relative time. Cost if wrong: minor metadata/timer changes.
+- Latest scope addition: agent retention prefers individual entities grouped by dated
+  observations; stable provider IDs allow membership in multiple groups. Observation
+  inspector can request agent-driven expansion. Refining an existing observation retains
+  old evidence rather than requiring a fresh lookup; exact-ID graph reads now work.
+  Both historical-provenance refinement and exact-ID lookup observed RED→GREEN.
+- Deployment setup remains explicit: matching gateway secret, real Cloud Run origin,
+  current primary/fallback model prices/credentials, API hostname and publish flags.
+  Production fails closed on absent model prices. Local development defaults to
+  in-memory operational state and disabled USD budgets; token/time limits still apply.
+- Deferred minors: none; reviewer findings addressed. Actual iPhone/Safari touch and
+  on-screen-keyboard behavior remains outside the Chromium emulation QA performed here.
+- Final verification:77 backend tests,12 frontend unit tests,5 integrated browser tests,
+  and5 gateway tests pass. Python correctness checks, frontend ESLint/static export,
+  gateway TypeScript/dry-run, Terraform format/validation and diff checks pass. Native
+  font/dash/stream/timeline/viewport checks pass; a cramped320px nav gap was corrected
+  after screenshot review. No sensitive environment files are staged; credential-pattern
+  scan of the staged implementation found no matches.

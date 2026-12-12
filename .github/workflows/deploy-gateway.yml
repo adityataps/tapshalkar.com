@@ -1,0 +1,55 @@
+name: Gateway checks and staged deployment
+on:
+  pull_request:
+    paths: ["gateway/**", ".github/workflows/deploy-gateway.yml"]
+  push:
+    branches: [main]
+    paths: ["gateway/**", ".github/workflows/deploy-gateway.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gateway/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run dry-run
+        env:
+          WRANGLER_SEND_METRICS: "false"
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.PUBLISH_API_GATEWAY == 'true'
+    runs-on: ubuntu-latest
+    environment: api-gateway
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gateway/package-lock.json
+      - run: npm ci
+        working-directory: gateway
+      - name: Deploy configured gateway
+        working-directory: gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ORIGIN_URL: ${{ vars.BACKEND_ORIGIN_URL }}
+          GATEWAY_POLICY_JSON: ${{ vars.GATEWAY_POLICY_JSON }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          test -n "$ORIGIN_URL"
+          if [ -z "$GATEWAY_POLICY_JSON" ]; then GATEWAY_POLICY_JSON='{}'; fi
+          npx wrangler deploy --var "ORIGIN_URL:$ORIGIN_URL" --var "POLICY_JSON:$GATEWAY_POLICY_JSON"

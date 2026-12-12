@@ -2,7 +2,7 @@
 
 import ForceGraph2D, { type ForceGraphMethods } from "react-force-graph-2d";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DOMAIN_COLORS, type ConversationGraph, type GraphNode, type Span } from "@/lib/agent";
+import { DOMAIN_COLORS, nodeService, type ServiceStatus, type ConversationGraph, type GraphNode, type Span } from "@/lib/agent";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { forceX, forceY, forceCollide } = require("d3-force-3d");
 
@@ -73,13 +73,13 @@ function linkAppearance(link: VisualLink, color: string, width: number, animate:
 }
 
 interface Props {
-  graph: ConversationGraph; spans: Span[]; focusedSpan: Span | null;
+  services?: ServiceStatus[]; graph: ConversationGraph; spans: Span[]; focusedSpan: Span | null;
   selectedNodeId: string | null; onSelectNode: (node: GraphNode) => void;
   onHoverEdge: (edgeId: string | null) => void;
   onSelectEdge: (edgeId: string) => void; active: boolean;
 }
 
-export default function TopologyCanvas({ graph, spans, focusedSpan, selectedNodeId, onSelectNode, onHoverEdge, onSelectEdge, active }: Props) {
+export default function TopologyCanvas({ services = [], graph, spans, focusedSpan, selectedNodeId, onSelectNode, onHoverEdge, onSelectEdge, active }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graphRef = useRef<ForceGraphMethods<VisualNode, VisualLink> | undefined>(undefined);
   const fittedLayout = useRef("");
@@ -161,6 +161,12 @@ export default function TopologyCanvas({ graph, spans, focusedSpan, selectedNode
           description.textContent = node.description;
           label.append(description);
         }
+        if (node.kind === "agent" || node.kind === "tool") {
+          const status = nodeService(node, services), state = document.createElement("span");
+          state.className = `graph-tooltip-status service-state ${status?.state ?? "unknown"}`;
+          state.textContent = status ? status.state.replaceAll("_", " ") + (status.retry_at ? ` · Next check after ${new Date(status.retry_at * 1000).toLocaleTimeString()}` : "") : node.available === false ? "Not connected" : "Not checked yet";
+          label.append(state);
+        }
         return label.outerHTML;
       }} linkLabel={() => ""}
       enableNodeDrag nodeRelSize={5} minZoom={0.35} maxZoom={4}
@@ -174,7 +180,19 @@ export default function TopologyCanvas({ graph, spans, focusedSpan, selectedNode
       onLinkClick={link => onSelectEdge(link.id)}
       linkColor={link => style(link).color}
       linkWidth={link => style(link).width}
-      linkLineDash={link => link.relation === "can_use" ? null : [3, 3]}
+      linkLineDash={link => link.relation === "can_use" ? null : [9, 5]}
+      linkCanvasObjectMode={link => link.relation === "can_use" ? "after" : "replace"}
+      linkCanvasObject={(link, ctx, scale) => {
+        if (link.relation === "can_use" || typeof link.source === "string" || typeof link.target === "string") return;
+        const appearance = style(link);
+        ctx.save(); ctx.beginPath();
+        ctx.moveTo(link.source.x, link.source.y); ctx.lineTo(link.target.x, link.target.y);
+        ctx.strokeStyle = appearance.color; ctx.lineWidth = appearance.width / scale;
+        ctx.setLineDash([9 / scale, 5 / scale]); ctx.lineCap = "butt";
+        // Positive offset moves the visible dashes from retained evidence back to its producer.
+        ctx.lineDashOffset = reducedMotion ? 0 : performance.now() * 0.006 / scale;
+        ctx.stroke(); ctx.restore();
+      }}
       linkDirectionalParticles={link => !reducedMotion && runningEdges.has(link.id) ? 3 : 0}
       linkDirectionalParticleWidth={2} linkDirectionalParticleColor={() => "#ef4444"}
       nodeCanvasObject={(node, ctx, scale) => {
@@ -183,7 +201,9 @@ export default function TopologyCanvas({ graph, spans, focusedSpan, selectedNode
         const now = performance.now(); node.appearedAt ??= now;
         const reveal = reducedMotion ? 1 : enter(now - node.appearedAt);
         const radius = 5 / scale * (0.85 + 0.15 * reveal);
-        const targetOpacity = node.available === false ? 0.35 : focusedSpan && !focused ? 0.42 : 1;
+        const health = nodeService(node, services);
+        const unhealthy = health && ["unavailable", "reconnect_required"].includes(health.state);
+        const targetOpacity = node.available === false || unhealthy ? 0.35 : focusedSpan && !focused ? 0.42 : 1;
         const blend = reducedMotion ? 1 : 1 - Math.exp(-Math.min(64, now - (node.paintedAt ?? now - 16)) / 70);
         node.opacity = (node.opacity ?? targetOpacity) + (targetOpacity - (node.opacity ?? targetOpacity)) * blend;
         node.paintedAt = now;
@@ -192,6 +212,10 @@ export default function TopologyCanvas({ graph, spans, focusedSpan, selectedNode
         ctx.beginPath();
         ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
         ctx.fillStyle = color; ctx.fill();
+        if (health?.state === "degraded" || unhealthy) {
+          ctx.beginPath(); ctx.arc(node.x, node.y, radius + 2 / scale, 0, Math.PI * 2);
+          ctx.strokeStyle = "#c99c68"; ctx.lineWidth = 1 / scale; ctx.stroke();
+        }
         if (node.id === selectedNodeId || focusedNodes.has(node.id)) {
           ctx.beginPath(); ctx.arc(node.x, node.y, radius + 2.5 / scale, 0, Math.PI * 2);
           ctx.strokeStyle = node.id === selectedNodeId ? "#22d3ee" : "#ef4444";

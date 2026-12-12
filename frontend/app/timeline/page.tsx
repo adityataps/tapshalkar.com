@@ -15,7 +15,7 @@ function dateLabel(value: string | null) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 }
 async function fetchTimeline(signal?: AbortSignal): Promise<Timeline> {
-  const response = await fetch(apiUrl("timeline"), { signal });
+  const response = await fetch(apiUrl("timeline"), { signal, credentials: "include" });
   if (!response.ok) throw new Error();
   return response.json();
 }

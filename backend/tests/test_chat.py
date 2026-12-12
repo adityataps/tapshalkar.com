@@ -37,7 +37,7 @@ def test_chat_bounds_actual_request_bytes():
 
 
 def test_chat_streams_events_and_prevents_proxy_caching(monkeypatch):
-    async def stream(*args):
+    async def stream(*args, **kwargs):
         yield 'data: {"type":"text","delta":"Hello"}\n\n'
         yield 'data: {"type":"done","status":"success"}\n\n'
 

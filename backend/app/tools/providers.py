@@ -121,7 +121,10 @@ class Providers:
             return observation("Spotify", data, "https://open.spotify.com/")
 
         return await self.cache.get(
-            f"spotify:{view}:{period}", load, ttl=30 if view == "current" else 180
+            f"spotify:{view}:{period}",
+            load,
+            ttl=30 if view == "current" else 180,
+            stale_ttl=0 if view == "current" else self.settings.recent_stale_seconds,
         )
 
     async def watching(self, view: str = "history") -> dict:
@@ -193,6 +196,7 @@ class Providers:
             f"trakt:{username or 'me'}:{view}",
             load,
             ttl=60 if view == "current" else 180,
+            stale_ttl=0 if view == "current" else self.settings.recent_stale_seconds,
         )
 
     async def games(self, view: str = "recent") -> dict:
@@ -227,7 +231,9 @@ class Providers:
                 f"https://steamcommunity.com/profiles/{self.settings.steam_user_id}/games/",
             )
 
-        return await self.cache.get(f"steam:{view}", load, ttl=300)
+        return await self.cache.get(
+            f"steam:{view}", load, ttl=300, stale_ttl=self.settings.recent_stale_seconds
+        )
 
     async def projects(self, query: str = "", repo: str = "") -> dict:
         cfg = self.settings
@@ -300,7 +306,12 @@ class Providers:
                 f"https://github.com/{cfg.github_username}",
             )
 
-        return await self.cache.get(f"projects:{query}:{repo}", load, ttl=180)
+        return await self.cache.get(
+            f"projects:{query}:{repo}",
+            load,
+            ttl=180,
+            stale_ttl=self.settings.content_stale_seconds,
+        )
 
     async def web_search(self, query: str = "") -> dict:
         async def load():
