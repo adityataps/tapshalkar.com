@@ -9,6 +9,15 @@ export function newConversation(preferences: GraphNode[] = []): Conversation {
     messages: [], graph: { nodes: [...preferences], edges: [] }, deleted_node_ids: [], excluded_message_ids: [] };
 }
 
+export function startNewConversation(state: BrowserState): BrowserState {
+  const current = state.conversations.find(c => c.id === state.active_id);
+  if (current && !current.messages.length) return state;
+  const empty = state.conversations.find(c => !c.messages.length);
+  if (empty) return { ...state, active_id: empty.id };
+  const next = newConversation(state.preferences);
+  return { ...state, active_id: next.id, conversations: [...state.conversations, next].slice(-12) };
+}
+
 export function emptyState(): BrowserState {
   const conversation = newConversation();
   return { version: 1, reset_at: 0, active_id: conversation.id, conversations: [conversation], preferences: [],

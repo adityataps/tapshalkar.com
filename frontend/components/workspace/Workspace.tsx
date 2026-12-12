@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { apiUrl, type ConversationGraph, type GraphNode, type Message, type Span, type TraceRun } from "@/lib/agent";
 import { canPersist, getServerSnapshot, getSnapshot, subscribe, updateBrowser } from "@/lib/browser-store";
-import { clearBrowserState, forgetNode, mergeConversationGraph, newConversation, requestFor, STORAGE_KEY } from "@/lib/storage";
+import { clearBrowserState, forgetNode, mergeConversationGraph, startNewConversation, requestFor, STORAGE_KEY } from "@/lib/storage";
 import { readEvents } from "@/lib/sse";
 import GraphPanel from "./GraphPanel";
 import MessageBody from "./MessageBody";
@@ -201,8 +201,7 @@ export default function Workspace() {
 
   const startConversation = () => {
     stop(); setSelectedNodeId(null); setSelectedSpanId(null); setSelectedTraceId(null);
-    updateBrowser(state => { const next = newConversation(state.preferences); return { ...state, active_id: next.id,
-      conversations: [...state.conversations, next].slice(-12) }; });
+    updateBrowser(startNewConversation);
   };
   const forget = (node: GraphNode) => {
     stop(); updateBrowser(state => forgetNode(state, state.active_id, node.id)); setSelectedNodeId(null);
@@ -217,7 +216,7 @@ export default function Workspace() {
         <select id="conversation-picker" value={memory?.active_id ?? ""} disabled={!memory} onChange={event => { stop(); setSelectedNodeId(null); setSelectedSpanId(null);
           const id = event.target.value; updateBrowser(state => ({ ...state, active_id: id })); }}>
           {!memory && <option>Loading conversations…</option>}{memory?.conversations.map(c => <option value={c.id} key={c.id}>{c.title}</option>)}
-        </select><button className="subtle-button" onClick={startConversation} disabled={!memory}>New conversation</button></div>
+        </select><button className="subtle-button" onClick={startConversation} disabled={!memory || !conversation?.messages.length && !pending}>New conversation</button></div>
       {connectionError && <div className="inline-notice error" role="status">{connectionError} <button onClick={() => void fetchTopology().then(receiveTopology).catch(topologyError)}>Reconnect</button></div>}
       <div className="message-thread" ref={thread} onScroll={() => { if (thread.current) followThread.current = thread.current.scrollHeight - thread.current.scrollTop - thread.current.clientHeight < 100; }}>
         {!conversation?.messages.length && !pending && <div className="conversation-empty"><span className="agent-mark" aria-hidden="true">AT</span>

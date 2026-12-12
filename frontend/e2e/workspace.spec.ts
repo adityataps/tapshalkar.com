@@ -1,5 +1,50 @@
 import { test, expect } from "@playwright/test";
 
+test("new conversation reuses an empty thread under rapid clicks and preserves saved history", async ({ page }) => {
+  const conversations = Array.from({ length: 12 }, (_, i) => ({ id: `conversation:${i}`, title: `Saved ${i}`,
+    updated_at: new Date(1700000000000 + i * 1000).toISOString(),
+    messages: [{ id: `message:${i}`, role: "user", content: `Question ${i}`, context_node_ids: [] }],
+    graph: { nodes: [], edges: [] }, deleted_node_ids: [], excluded_message_ids: [] }));
+  await page.addInitScript(state => localStorage.setItem("aditya-conversations-v1", JSON.stringify(state)), {
+    version: 1, reset_at: 0, active_id: "conversation:11", conversations, preferences: [],
+    deleted_preference_ids: [], excluded_message_ids: [],
+  });
+  await page.goto("/");
+  const button = page.getByRole("button", { name: "New conversation", exact: true });
+  await expect(button).toBeEnabled();
+  await button.evaluate(element => { for (let i = 0; i < 30; i++) (element as HTMLButtonElement).click(); });
+  await expect(button).toBeDisabled();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("aditya-conversations-v1")!));
+  expect(saved.conversations).toHaveLength(12);
+  expect(saved.conversations.filter((c: { messages: unknown[] }) => !c.messages.length)).toHaveLength(1);
+  for (let i = 1; i < 12; i++) expect(saved.conversations.some((c: { id: string }) => c.id === `conversation:${i}`)).toBe(true);
+  await page.getByRole("combobox", { name: "Saved conversations" }).selectOption("conversation:11");
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(page.getByRole("combobox", { name: "Saved conversations" })).toHaveValue(saved.active_id);
+  // Even a stale handler invocation that bypasses the disabled UI must stay idempotent.
+  await button.evaluate(element => { (element as HTMLButtonElement).disabled = false;
+    for (let i = 0; i < 30; i++) (element as HTMLButtonElement).click(); });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("aditya-conversations-v1")!).conversations.length)).toBe(12);
+  await page.route("**/api/chat", async route => {
+    const topology = (await (await page.request.get("http://localhost:8010/api/topology")).json()).graph;
+    const events = [{ type: "run_start", run_id: "new-conversation:test", graph: topology },
+      { type: "text", delta: "A real response." },
+      { type: "done", run_id: "new-conversation:test", status: "success", duration_ms: 10, graph: topology, context_node_ids: [] }];
+    await route.fulfill({ contentType: "text/event-stream", body: events.map(e => `data: ${JSON.stringify(e)}\n\n`).join("") });
+  });
+  await page.getByRole("textbox", { name: "Your message" }).fill("A new question");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("A real response.", { exact: true })).toBeVisible();
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(button).toBeDisabled();
+  const afterTurn = await page.evaluate(() => JSON.parse(localStorage.getItem("aditya-conversations-v1")!));
+  expect(afterTurn.active_id).not.toBe(saved.active_id);
+  expect(afterTurn.conversations).toHaveLength(12);
+  expect(afterTurn.conversations.find((c: { id: string }) => c.id === saved.active_id).messages).toHaveLength(2);
+});
+
 test("chat, trace inspection, saved preferences, deletion and reload work together", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

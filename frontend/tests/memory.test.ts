@@ -1,8 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyState, newConversation, forgetNode, mergeBrowserStates, mergeConversationGraph, requestFor, restoreState } from "../lib/storage.ts";
+import { emptyState, newConversation, startNewConversation, forgetNode, mergeBrowserStates, mergeConversationGraph, requestFor, restoreState } from "../lib/storage.ts";
 
 const preference = { id: "pref:brevity", kind: "context" as const, label: "Brief answers", scope: "browser" as const, preference_key: "brevity", source_ids: [], source_message_ids: ["source"] };
+
+test("repeated new-conversation requests reuse the empty thread without evicting history", () => {
+  const state = emptyState();
+  state.preferences = [preference];
+  state.conversations = Array.from({ length: 11 }, (_, i) => ({ ...newConversation(), title: `History ${i}`,
+    messages: [{ id: `message:${i}`, role: "user" as const, content: `Question ${i}`, context_node_ids: [] }] }));
+  state.active_id = state.conversations[0].id;
+  const started = startNewConversation(state);
+  assert.equal(started.conversations.length, 12);
+  assert.deepEqual(started.conversations.at(-1)?.graph.nodes, [preference]);
+  let repeated = started;
+  for (let i = 0; i < 30; i++) repeated = startNewConversation(repeated);
+  assert.equal(repeated, started);
+  assert.ok(state.conversations.every(c => repeated.conversations.some(retained => retained.id === c.id)));
+  const fromHistory = startNewConversation({ ...started, active_id: state.active_id });
+  assert.equal(fromHistory.active_id, started.active_id);
+  assert.equal(fromHistory.conversations.length, 12);
+});
+
+test("new conversations still start after a real turn and retain the twelve-thread limit", () => {
+  const state = emptyState();
+  state.conversations = Array.from({ length: 12 }, (_, i) => ({ ...newConversation(), title: `History ${i}`,
+    messages: [{ id: `message:${i}`, role: "user" as const, content: `Question ${i}`, context_node_ids: [] }] }));
+  state.active_id = state.conversations.at(-1)!.id;
+  const started = startNewConversation(state);
+  assert.equal(started.conversations.length, 12);
+  assert.equal(started.conversations.filter(c => !c.messages.length).length, 1);
+  assert.ok(!started.conversations.some(c => c.id === state.conversations[0].id));
+});
 
 test("forgetting a saved preference removes every reference and excludes its source from later requests", () => {
   const state = emptyState();
