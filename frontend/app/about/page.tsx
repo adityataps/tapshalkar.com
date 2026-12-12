@@ -2,7 +2,7 @@ const socials = [
   { label: "github", href: "https://github.com/adityataps" },
   { label: "linkedin", href: "https://linkedin.com/in/adityatapshalkar" },
   { label: "email", href: "mailto:aditya@tapshalkar.com" },
-  { label: "resume", href: "/Resume_Aditya_Tapshalkar.pdf" },
+  { label: "resume", href: "https://adityataps.github.io/resume/Resume_Aditya_Tapshalkar.pdf" },
 ];
 
 export default function About() {
@@ -16,7 +16,8 @@ export default function About() {
           knowledge systems, and real-world product.
         </p>
         <p>
-          Currently building tapshalkar.com. Previously various things.
+          Currently building tapshalkar.com. Explore my timeline for education,
+          experience, and projects, or ask my AI representative on the homepage.
         </p>
         <ul className="space-y-1 pt-2">
           {[

@@ -65,3 +65,65 @@ variable "github_token" {
   type        = string
   sensitive   = true
 }
+
+variable "trakt_username" {
+  type        = string
+  default     = "adits"
+  description = "Public Trakt profile username; when set, activity reads do not use OAuth."
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{0,80}$", var.trakt_username))
+    error_message = "Use a Trakt username, not a profile URL."
+  }
+}
+
+variable "llm_provider" {
+  description = "Agent model provider: anthropic, openai, or google_genai"
+  type        = string
+  validation {
+    condition     = contains(["anthropic", "openai", "google_genai"], var.llm_provider)
+    error_message = "Choose a supported model provider."
+  }
+}
+
+variable "llm_model" {
+  description = "Model ID supported by the selected provider; configured independently of application code"
+  type        = string
+  validation {
+    condition     = length(trimspace(var.llm_model)) > 0
+    error_message = "Set the model ID before deploying the backend."
+  }
+}
+
+variable "llm_base_url" {
+  description = "Optional custom endpoint for OpenAI-compatible or Anthropic providers"
+  type        = string
+  default     = ""
+}
+
+variable "enabled_integrations" {
+  description = "Integrations with provisioned Secret Manager versions"
+  type        = set(string)
+  default     = ["github", "spotify", "steam", "trakt", "firecrawl"]
+  validation {
+    condition     = length(setsubtract(var.enabled_integrations, toset(["github", "spotify", "steam", "trakt", "firecrawl"]))) == 0
+    error_message = "Unknown integration."
+  }
+}
+
+variable "use_github_pages" {
+  description = "Switch website DNS to GitHub Pages after validating a Pages deployment"
+  type        = bool
+  default     = false
+}
+
+variable "publish_website_pages" {
+  description = "Enable the GitHub Pages deployment job after configuring the repository's Pages settings"
+  type        = bool
+  default     = false
+}
+
+variable "publish_agent_backend" {
+  description = "Enable backend deployment after provisioning the agent's model and integration settings"
+  type        = bool
+  default     = false
+}

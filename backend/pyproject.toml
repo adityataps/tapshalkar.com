@@ -5,14 +5,19 @@ requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.136.0",
     "uvicorn[standard]>=0.44.0",
-    "google-cloud-storage>=3.10.1",
+    "google-auth>=2.40",
+    "google-cloud-secret-manager>=2.24",
     "resend>=2.29.0",
     "slowapi>=0.1.9",
     "pydantic-settings>=2.13.1",
     "httpx>=0.28.1",
     "email-validator>=2.3.0",
-    "anthropic>=0.96.0",
-    "voyageai>=0.3.7",
+    "langgraph>=1.0,<2",
+    "langchain>=1.0,<2",
+    "langchain-anthropic>=1.0,<2",
+    "langchain-openai>=1.0,<2",
+    "langchain-google-genai>=4.0,<5",
+    "pyyaml>=6.0.2",
 ]
 
 [dependency-groups]
@@ -25,3 +30,4 @@ dev = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+testpaths = ["tests"]

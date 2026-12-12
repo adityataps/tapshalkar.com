@@ -5,6 +5,15 @@ github_repo          = "adityataps/tapshalkar.com"
 github_username      = "adityataps"
 graph_gen_schedule   = "0 6 * * 0" # Sundays at 06:00 UTC
 steam_user_id        = "1234567890"
+trakt_username       = "adits" # Public profile reads avoid an OAuth connection.
+llm_provider         = "anthropic" # or openai / google_genai
+llm_model            = "YOUR_MODEL_ID"
+enabled_integrations = ["github", "spotify", "steam", "trakt", "firecrawl"]
+# Enable deployment only after provisioning runtime settings and secret versions.
+publish_agent_backend = false
+publish_website_pages = false
+# Switch only after Pages/custom-domain validation; this changes live DNS on apply.
+use_github_pages = false
 # Set sensitive tokens via env vars instead of committing here:
 # export TF_VAR_cloudflare_api_token="..."
 # export TF_VAR_github_token="..."         # needs actions_variables:write scope

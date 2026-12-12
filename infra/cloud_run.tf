@@ -25,9 +25,21 @@ resource "google_cloud_run_v2_service" "backend" {
         }
       }
 
-      env {
-        name  = "GCS_BUCKET"
-        value = google_storage_bucket.static_site.name
+      dynamic "env" {
+        for_each = {
+          "LLM_PROVIDER"    = var.llm_provider
+          "LLM_MODEL"       = var.llm_model
+          "LLM_BASE_URL"    = var.llm_base_url
+          "GCP_PROJECT_ID"  = var.project_id
+          "GITHUB_USERNAME" = var.github_username
+          "STEAM_USER_ID"   = var.steam_user_id
+          "WEBSITE_REPO"    = var.github_repo
+          "TRAKT_USERNAME"  = var.trakt_username
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
 
       env {
@@ -36,11 +48,7 @@ resource "google_cloud_run_v2_service" "backend" {
       }
 
       dynamic "env" {
-        for_each = {
-          "ANTHROPIC_API_KEY" = "anthropic-api-key"
-          "RESEND_API_KEY"    = "resend-api-key"
-          "VOYAGE_API_KEY"    = "voyage-api-key"
-        }
+        for_each = local.backend_secret_env
         content {
           name = env.key
           value_source {
@@ -60,15 +68,15 @@ resource "google_cloud_run_v2_service" "backend" {
   }
 
   depends_on = [
-    google_secret_manager_secret_iam_member.backend_secrets
+    google_secret_manager_secret_iam_member.backend_secrets,
+    google_secret_manager_secret_iam_member.refresh_token_writer,
   ]
 
   deletion_protection = false
 
   lifecycle {
-    # CI/CD manages the deployed image; ignore the full template to avoid
-    # Terraform reverting it. Re-apply with -target when infra changes are needed.
-    ignore_changes = [template]
+    # CI/CD owns the image; Terraform owns runtime configuration and secrets.
+    ignore_changes = [template[0].containers[0].image, client, client_version]
   }
 }
 

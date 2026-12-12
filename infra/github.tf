@@ -2,6 +2,24 @@ locals {
   github_repo_name = split("/", var.github_repo)[1]
 }
 
+resource "github_actions_variable" "public_api_url" {
+  repository    = local.github_repo_name
+  variable_name = "PUBLIC_API_URL"
+  value         = google_cloud_run_v2_service.backend.uri
+}
+
+resource "github_actions_variable" "publish_website_pages" {
+  repository    = local.github_repo_name
+  variable_name = "PUBLISH_WEBSITE_PAGES"
+  value         = tostring(var.publish_website_pages)
+}
+
+resource "github_actions_variable" "publish_agent_backend" {
+  repository    = local.github_repo_name
+  variable_name = "PUBLISH_AGENT_BACKEND"
+  value         = tostring(var.publish_agent_backend)
+}
+
 import {
   to = github_actions_variable.gcp_project_id
   id = "tapshalkar.com:GCP_PROJECT_ID"

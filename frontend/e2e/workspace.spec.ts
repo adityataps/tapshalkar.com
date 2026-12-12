@@ -1,0 +1,108 @@
+import { test, expect } from "@playwright/test";
+
+test("chat, trace inspection, saved preferences, deletion and reload work together", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Ask Aditya." })).toBeVisible();
+  await expect(page.locator(".graph-count")).toHaveText(/\d+ nodes/);
+  await expect(page.locator(".topology-canvas canvas")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  expect(await page.locator("nav").first().getByRole("link").allTextContents()).toEqual(["~/Aditya~/Aditya-Tapshalkar", "About", "Timeline", "Resume", "Writing"]);
+  await page.screenshot({ path: "test-results/workspace-desktop-empty.png", fullPage: true });
+  await page.route("**/api/chat", async route => {
+    const request = route.request().postDataJSON();
+    const response = await page.request.get("http://localhost:8010/api/topology");
+    const topology = (await response.json()).graph;
+    const nodes = [
+      { id: "pref:brevity", kind: "context", label: "Brief responses", description: "Visitor prefers concise answers.", scope: "browser", domain: "memory", preference_key: "brevity", source_ids: [], source_message_ids: [request.messages.at(-1).id] },
+      { id: "observation:career", kind: "observation", label: "Career evidence", description: "Education and experience from the resume repository.", scope: "conversation", domain: "career", source_ids: ["span:career"], source_message_ids: [request.messages.at(-1).id] },
+      { id: "entity:portfolio", kind: "entity", label: "Portfolio website", scope: "conversation", domain: "projects", source_ids: ["observation:career"], source_message_ids: [] },
+    ];
+    const edges = [{ id: "e:career", source: "tool:search_career", target: "observation:career", relation: "produced" },
+      { id: "e:project", source: "observation:career", target: "entity:portfolio", relation: "describes" },
+      { id: "e:preference", source: "agent:aditya", target: "pref:brevity", relation: "remembers" }];
+    const graph = { nodes: [...topology.nodes, ...nodes], edges: [...topology.edges, ...edges] };
+    const events = [
+      { type: "run_start", run_id: "run:test", graph: topology },
+      { type: "span_start", id: "span:model", name: "Agent model", kind: "model", node_id: "agent:aditya", start_ms: 0, input: { message_count: 1 } },
+      { type: "span_end", id: "span:model", status: "success", end_ms: 90, duration_ms: 90 },
+      { type: "span_start", id: "span:career", name: "Career & timeline", kind: "tool", node_id: "tool:search_career", edge_id: "uses:search_career", start_ms: 95, input: { query: "experience" } },
+      { type: "span_end", id: "span:career", status: "success", end_ms: 280, duration_ms: 185, output: { source: "Resume repository", data: "Education and experience" } },
+      { type: "span_start", id: "span:memory", name: "Remember context", kind: "tool", node_id: "tool:update_graph", edge_id: "uses:update_graph", start_ms: 290, input: { nodes: 3 } },
+      { type: "graph_patch", nodes, edges },
+      { type: "span_end", id: "span:memory", status: "success", end_ms: 330, duration_ms: 40, node_ids: nodes.map(n => n.id) },
+      { type: "text", delta: "I’ll keep responses concise. You can explore my experience and projects in the timeline." },
+      { type: "done", run_id: "run:test", status: "success", duration_ms: 450, graph, context_node_ids: nodes.map(n => n.id) },
+    ];
+    await route.fulfill({ status: 200, contentType: "text/event-stream", body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") });
+  });
+  await page.getByRole("textbox", { name: "Your message" }).fill("Remember that I prefer brief answers. Tell me about your experience.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("1 saved preferences", { exact: true })).toBeVisible();
+  const otherTab = await page.context().newPage();
+  await otherTab.goto("/");
+  await expect(otherTab.getByRole("button", { name: "1 saved preferences", exact: true })).toBeVisible();
+  const stale = await otherTab.evaluate(() => localStorage.getItem("aditya-conversations-v1")!);
+  const originalCanvas = await page.locator(".topology-canvas canvas").elementHandle();
+  await page.getByRole("tab", { name: "Trace", exact: true }).click();
+  expect(await originalCanvas!.evaluate(canvas => canvas.isConnected)).toBe(true);
+  await page.getByRole("button", { name: "Inspect Career & timeline, success" }).hover();
+  await page.screenshot({ path: "test-results/workspace-desktop-trace.png", fullPage: true });
+  await page.getByRole("button", { name: "Inspect Career & timeline, success" }).click();
+  await expect(page.getByText("Input summary", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  await page.getByRole("button", { name: "View in graph", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Graph", exact: true })).toHaveAttribute("aria-selected", "true");
+  expect(await originalCanvas!.evaluate(canvas => canvas.isConnected)).toBe(true);
+  await page.getByRole("tab", { name: "Graph", exact: true }).press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Trace", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Input summary", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "1 saved preferences", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Brief responses" })).toBeVisible();
+  await page.getByRole("button", { name: "Forget this preference everywhere" }).click();
+  await expect(page.getByRole("button", { name: "0 saved preferences" })).toBeVisible();
+  await otherTab.evaluate(value => localStorage.setItem("aditya-conversations-v1", value), stale);
+  await expect(otherTab.getByRole("button", { name: "0 saved preferences" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("aditya-conversations-v1")!).deleted_preference_ids)).toContain("pref:brevity");
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("aditya-conversations-v1")!));
+  expect(saved.deleted_preference_ids).toContain("pref:brevity");
+  expect(saved.conversations[0].messages.every((message: { excluded: boolean }) => message.excluded)).toBe(true);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "0 saved preferences" })).toBeVisible();
+  await expect(page.locator(".waterfall")).toHaveCount(0);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Clear browser memory", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Where would you like to start?" })).toBeVisible();
+  await otherTab.evaluate(value => localStorage.setItem("aditya-conversations-v1", value), stale);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("aditya-conversations-v1")!).reset_at)).toBeGreaterThan(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Where would you like to start?" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "0 saved preferences" })).toBeVisible();
+  await otherTab.close();
+  expect(errors).toEqual([]);
+});
+
+test("mobile workspace fits the viewport and timeline filters real repository data", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Ask Aditya." })).toBeVisible();
+  await expect(page.locator(".graph-count")).toHaveText(/\d+ nodes/);
+  await expect(page.locator(".topology-canvas canvas")).toBeVisible();
+  await page.getByRole("tab", { name: "Trace", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Follow the next reply." })).toBeVisible();
+  await page.getByRole("tab", { name: "Graph", exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+  await page.screenshot({ path: "test-results/workspace-mobile.png", fullPage: true });
+  await page.getByRole("link", { name: "Timeline", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "A little history." })).toBeVisible();
+  await expect(page.locator(".timeline-entry")).not.toHaveCount(0);
+  await page.getByRole("button", { name: "Education", exact: true }).click();
+  await expect(page.locator(".timeline-slot:not(.is-filtered) .timeline-entry")).not.toHaveCount(0);
+  await expect.poll(async () => page.locator(".timeline-slot.is-filtered").first().evaluate(element => element.getBoundingClientRect().height)).toBe(0);
+  expect((await page.locator(".timeline-slot:not(.is-filtered) .timeline-date small").allTextContents()).every(value => value === "Education")).toBe(true);
+  await page.screenshot({ path: "test-results/timeline-mobile.png", fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

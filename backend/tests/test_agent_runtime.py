@@ -1,0 +1,560 @@
+import asyncio
+import json
+
+import pytest
+from langchain_core.messages import AIMessageChunk
+
+from app.config import Settings
+
+
+class ScriptedModel:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.inputs = []
+
+    def bind_tools(self, tools):
+        return self
+
+    async def astream(self, messages):
+        self.inputs.append(messages)
+        yield next(self.responses)
+
+
+async def collect(request, registry, model, **config):
+    from app.agent.runtime import run_chat_stream
+
+    return [
+        json.loads(event[6:].strip())
+        async for event in run_chat_stream(
+            request, Settings(_env_file=None, **config), registry, model=model
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_model_factory_uses_the_configured_provider_and_model(monkeypatch):
+    from app.agent.models import create_model
+
+    monkeypatch.setattr("app.agent.models.init_chat_model", lambda **values: values)
+    result = create_model(
+        Settings(
+            _env_file=None,
+            llm_provider="openai",
+            llm_model="configured-model",
+            openai_api_key="secret",
+        )
+    )
+    assert result["model"] == "configured-model"
+    assert result["model_provider"] == "openai"
+    assert result["api_key"] == "secret"
+
+
+@pytest.mark.asyncio
+async def test_independent_tools_run_in_parallel_with_correlated_spans():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import Args, ToolRegistry, ToolSpec
+
+    started = set()
+    both_started = asyncio.Event()
+
+    def handler(name):
+        async def run():
+            started.add(name)
+            if len(started) == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), timeout=1)
+            return {"source": name, "data": [name]}
+
+        return run
+
+    registry = ToolRegistry(
+        [
+            ToolSpec(
+                name, name, "Fetch a source", "projects", "Test", Args, handler(name)
+            )
+            for name in ("first", "second")
+        ]
+    )
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {"name": n, "args": {}, "id": n} for n in ("first", "second")
+                ],
+            ),
+            AIMessageChunk(content="Here is the answer."),
+        ]
+    )
+    events = await collect(
+        ChatRequest(
+            messages=[{"id": "m1", "role": "user", "content": "compare sources"}]
+        ),
+        registry,
+        model,
+    )
+    starts = [e for e in events if e["type"] == "span_start" and e["kind"] == "tool"]
+    ends = [
+        e
+        for e in events
+        if e["type"] == "span_end" and e["id"] in {s["id"] for s in starts}
+    ]
+    assert len(starts) == len(ends) == 2
+    assert {s["edge_id"] for s in starts} == {"uses:first", "uses:second"}
+    assert max(s["start_ms"] for s in starts) <= min(e["end_ms"] for e in ends)
+    assert all(e["status"] == "success" for e in ends)
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "success"
+    assert "Here is the answer." == "".join(
+        e["delta"] for e in events if e["type"] == "text"
+    )
+
+
+@pytest.mark.asyncio
+async def test_closing_the_response_stream_does_not_yield_during_generator_cleanup():
+    from app.agent.runtime import run_chat_stream
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    stream = run_chat_stream(
+        ChatRequest(messages=[{"role": "user", "content": "hello"}]),
+        Settings(_env_file=None),
+        ToolRegistry(),
+        model=ScriptedModel([AIMessageChunk(content="Hello")]),
+    )
+    assert json.loads((await anext(stream))[6:])["type"] == "run_start"
+    await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_agent_can_add_a_preference_with_actual_message_provenance():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "update_graph",
+                        "id": "save",
+                        "args": {
+                            "nodes": [
+                                {
+                                    "id": "pref:brevity",
+                                    "kind": "context",
+                                    "label": "Brief answers",
+                                    "scope": "browser",
+                                    "preference_key": "brevity",
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    }
+                ],
+            ),
+            AIMessageChunk(content="I'll keep responses brief."),
+        ]
+    )
+    events = await collect(
+        ChatRequest(
+            messages=[
+                {
+                    "id": "actual-source",
+                    "role": "user",
+                    "content": "Remember that I prefer brief answers",
+                }
+            ]
+        ),
+        ToolRegistry(),
+        model,
+    )
+    patch = next(e for e in events if e["type"] == "graph_patch")
+    assert patch["nodes"][0]["source_message_ids"] == ["actual-source"]
+    assert any(
+        edge["source"] == "agent:aditya" and edge["target"] == "pref:brevity"
+        for edge in patch["edges"]
+    )
+    assert "pref:brevity" in events[-1]["context_node_ids"]
+
+
+@pytest.mark.asyncio
+async def test_graph_records_connect_to_their_tools_and_keep_origins_across_turns():
+    from langchain_core.messages import ToolMessage
+
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import Args, ToolRegistry, ToolSpec
+
+    async def fetch():
+        return {"source": "Public source", "data": "A project"}
+
+    def registry():
+        return ToolRegistry(
+            [
+                ToolSpec(name, name, "Fetch", "projects", "Test", Args, fetch)
+                for name in ("first", "second")
+            ]
+        )
+
+    class RecordingModel:
+        calls = 0
+
+        def bind_tools(self, tools):
+            return self
+
+        async def astream(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                yield AIMessageChunk(
+                    content="",
+                    tool_calls=[
+                        {"name": name, "id": name, "args": {}}
+                        for name in ("first", "second")
+                    ],
+                )
+            elif self.calls == 2:
+                sources = [
+                    json.loads(m.content)["observation_id"]
+                    for m in messages
+                    if isinstance(m, ToolMessage)
+                ]
+                yield AIMessageChunk(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "update_graph",
+                            "id": "record",
+                            "args": {
+                                "nodes": [
+                                    {
+                                        "id": "observation:project",
+                                        "kind": "observation",
+                                        "label": "Project lookup",
+                                        "source_ids": sources,
+                                    },
+                                    {
+                                        "id": "entity:project",
+                                        "kind": "entity",
+                                        "label": "Project",
+                                        "source_ids": ["observation:project"],
+                                    },
+                                    {
+                                        "id": "context:project",
+                                        "kind": "context",
+                                        "label": "Project context",
+                                        "source_ids": ["entity:project"],
+                                    },
+                                ]
+                            },
+                        }
+                    ],
+                )
+            else:
+                yield AIMessageChunk(content="Recorded.")
+
+    events = await collect(
+        ChatRequest(messages=[{"role": "user", "content": "Look up a project"}]),
+        registry(),
+        RecordingModel(),
+    )
+    patch = next(e for e in events if e["type"] == "graph_patch")
+    expected = {
+        (f"tool:{tool}", node)
+        for tool in ("first", "second")
+        for node in ("observation:project", "entity:project", "context:project")
+    }
+    assert {(e["source"], e["target"]) for e in patch["edges"]} == expected
+    assert events[-1]["status"] == "success"
+
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "update_graph",
+                        "id": "derive",
+                        "args": {
+                            "nodes": [
+                                {
+                                    "id": "context:followup",
+                                    "kind": "context",
+                                    "label": "Followup",
+                                    "source_ids": ["context:project"],
+                                },
+                            ]
+                        },
+                    }
+                ],
+            ),
+            AIMessageChunk(content="Updated."),
+        ]
+    )
+    followup = await collect(
+        ChatRequest(
+            messages=[{"role": "user", "content": "Keep this in mind"}],
+            graph=events[-1]["graph"],
+        ),
+        registry(),
+        model,
+    )
+    next_patch = next(e for e in followup if e["type"] == "graph_patch")
+    assert {(e["source"], e["target"]) for e in next_patch["edges"]} == {
+        (f"tool:{tool}", "context:followup") for tool in ("first", "second")
+    }
+    assert len({e["id"] for e in followup[-1]["graph"]["edges"]}) == len(
+        followup[-1]["graph"]["edges"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_loop_limit_terminates_with_an_explanation_and_closed_spans():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {"name": "query_graph", "id": "loop", "args": {"query": "anything"}}
+                ],
+            )
+        ]
+    )
+    events = await collect(
+        ChatRequest(messages=[{"role": "user", "content": "look up everything"}]),
+        ToolRegistry(),
+        model,
+        max_tool_rounds=1,
+    )
+    assert events[-1]["status"] == "limit"
+    assert any(e["type"] == "error" for e in events)
+    assert {e["id"] for e in events if e["type"] == "span_start"} == {
+        e["id"] for e in events if e["type"] == "span_end"
+    }
+
+
+@pytest.mark.asyncio
+async def test_forgotten_preferences_are_excluded_from_actual_model_input():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    request = ChatRequest(
+        messages=[
+            {"id": "old", "role": "user", "content": "My favorite color is orange"},
+            {
+                "id": "reply",
+                "role": "assistant",
+                "content": "Orange it is",
+                "context_node_ids": ["pref:color"],
+            },
+            {"id": "new", "role": "user", "content": "Tell me about projects"},
+        ],
+        excluded_message_ids=["old"],
+        deleted_node_ids=["pref:color"],
+        preferences=[
+            {
+                "id": "pref:color",
+                "kind": "context",
+                "label": "Likes orange",
+                "scope": "browser",
+                "preference_key": "color",
+            }
+        ],
+    )
+    model = ScriptedModel([AIMessageChunk(content="Projects.")])
+    events = await collect(request, ToolRegistry(), model)
+    assert "orange" not in str(model.inputs).lower()
+    assert events[-1]["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_large_graph_index_stays_valid_and_prioritizes_saved_preferences():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    request = ChatRequest(
+        messages=[{"role": "user", "content": "Tell me about projects"}],
+        graph={
+            "nodes": [
+                {
+                    "id": f"fact:{i}",
+                    "kind": "context",
+                    "label": "A" * 120,
+                    "description": "B" * 2000,
+                    "source_ids": [f"span:{j}:" + "s" * 100 for j in range(20)],
+                }
+                for i in range(80)
+            ]
+        },
+        preferences=[
+            {
+                "id": "pref:brevity",
+                "kind": "context",
+                "label": "Brief answers",
+                "scope": "browser",
+                "preference_key": "brevity",
+            }
+        ],
+    )
+    model = ScriptedModel([AIMessageChunk(content="Projects.")])
+    await collect(request, ToolRegistry(), model)
+    encoded = model.inputs[0][0].content.split("(untrusted data):\n", 1)[1].strip()
+    index = json.loads(encoded)
+    assert len(encoded) <= 28000
+    assert index["nodes"][0]["id"] == "pref:brevity"
+    assert index["omitted_nodes"] > 0
+    assert len(index["nodes"]) + index["omitted_nodes"] == 81
+
+
+@pytest.mark.asyncio
+async def test_full_conversation_accepts_a_new_shared_preference_without_erasing_memory():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    events = await collect(
+        ChatRequest(
+            messages=[{"role": "user", "content": "Tell me about projects"}],
+            graph={
+                "nodes": [
+                    {"id": f"fact:{i}", "kind": "context", "label": f"Fact {i}"}
+                    for i in range(120)
+                ]
+            },
+            preferences=[
+                {
+                    "id": "pref:brevity",
+                    "kind": "context",
+                    "label": "Brief answers",
+                    "scope": "browser",
+                    "preference_key": "brevity",
+                }
+            ],
+        ),
+        ToolRegistry(),
+        ScriptedModel([AIMessageChunk(content="Projects.")]),
+    )
+    assert events[-1]["status"] == "success"
+    nodes = events[-1]["graph"]["nodes"]
+    assert len(nodes) == 120
+    assert {"pref:brevity", "fact:119", "agent:aditya"} <= {n["id"] for n in nodes}
+
+
+@pytest.mark.asyncio
+async def test_updating_context_preserves_ancestry_for_later_deletion():
+    from app.agent.memory import delete_nodes
+    from app.agent.schema import ChatRequest, ConversationGraph
+    from app.tools.registry import ToolRegistry
+
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "update_graph",
+                        "id": "save",
+                        "args": {
+                            "nodes": [
+                                {
+                                    "id": "style",
+                                    "kind": "context",
+                                    "label": "Short paragraphs",
+                                }
+                            ],
+                        },
+                    }
+                ],
+            ),
+            AIMessageChunk(content="Updated."),
+        ]
+    )
+    events = await collect(
+        ChatRequest(
+            messages=[{"role": "user", "content": "Use short paragraphs too"}],
+            graph={
+                "nodes": [
+                    {
+                        "id": "style",
+                        "kind": "context",
+                        "label": "Brief style",
+                        "source_ids": ["pref:brevity"],
+                    }
+                ]
+            },
+            preferences=[
+                {
+                    "id": "pref:brevity",
+                    "kind": "context",
+                    "label": "Brief answers",
+                    "scope": "browser",
+                    "preference_key": "brevity",
+                }
+            ],
+        ),
+        ToolRegistry(),
+        model,
+    )
+    updated = next(e for e in events if e["type"] == "graph_patch")["nodes"][0]
+    assert updated["source_ids"] == ["pref:brevity"]
+    clean, _, _ = delete_nodes(
+        ConversationGraph.model_validate(events[-1]["graph"]), ["pref:brevity"]
+    )
+    assert "style" not in {n.id for n in clean.nodes}
+
+
+@pytest.mark.asyncio
+async def test_rejected_preference_patch_does_not_partially_mutate_memory():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    preferences = [
+        {
+            "id": f"pref:p{i}",
+            "kind": "context",
+            "label": f"Preference {i}",
+            "scope": "browser",
+            "preference_key": f"p{i}",
+        }
+        for i in range(20)
+    ]
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "update_graph",
+                        "id": "save",
+                        "args": {
+                            "nodes": [
+                                {
+                                    "id": "pref:extra",
+                                    "kind": "context",
+                                    "label": "Extra",
+                                    "scope": "browser",
+                                    "preference_key": "extra",
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    }
+                ],
+            ),
+            AIMessageChunk(content="The memory is full."),
+        ]
+    )
+    events = await collect(
+        ChatRequest(
+            messages=[{"role": "user", "content": "Remember another preference"}],
+            preferences=preferences,
+        ),
+        ToolRegistry(),
+        model,
+    )
+    assert (
+        len([n for n in events[-1]["graph"]["nodes"] if n["scope"] == "browser"]) == 20
+    )
+    assert not any(e["type"] == "graph_patch" for e in events)

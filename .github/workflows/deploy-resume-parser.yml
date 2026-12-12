@@ -1,11 +1,6 @@
 name: Deploy Resume Parser
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "jobs/resume-parser/**"
-      - ".github/workflows/deploy-resume-parser.yml"
   workflow_dispatch:
 
 permissions:
@@ -14,6 +9,7 @@ permissions:
 
 jobs:
   deploy:
+    if: vars.ENABLE_LEGACY_RESUME_PARSER == 'true'
     runs-on: ubuntu-latest
 
     steps:
