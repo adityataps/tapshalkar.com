@@ -203,7 +203,7 @@ async def test_model_falls_back_before_output_but_keeps_partial_reply_on_failure
         def __init__(self, partial=False):
             self.partial = partial
 
-        def bind_tools(self, tools):
+        def bind_tools(self, tools, **kwargs):
             return self
 
         async def astream(self, messages):
@@ -217,7 +217,7 @@ async def test_model_falls_back_before_output_but_keeps_partial_reply_on_failure
     class Fallback:
         used = False
 
-        def bind_tools(self, tools):
+        def bind_tools(self, tools, **kwargs):
             return self
 
         async def astream(self, messages):
@@ -432,7 +432,7 @@ async def test_tool_retries_have_correlated_server_timestamps():
         return {"source": "Test", "data": "ok"}
 
     class Model:
-        def bind_tools(self, tools):
+        def bind_tools(self, tools, **kwargs):
             return self
 
         async def astream(self, messages):
@@ -475,7 +475,7 @@ async def test_model_deadline_and_unpriced_budget_fail_closed_before_extra_work(
     class Model:
         calls = 0
 
-        def bind_tools(self, tools):
+        def bind_tools(self, tools, **kwargs):
             return self
 
         async def astream(self, messages):

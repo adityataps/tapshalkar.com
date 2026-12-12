@@ -7,6 +7,14 @@ class ModelConfigurationError(ValueError):
     pass
 
 
+def bind_for_phase(model, tool_definitions, provider: str, *, final: bool = False):
+    if not final:
+        return model.bind_tools(tool_definitions)
+    # Anthropic treats the string "none" as the name of a forced tool.
+    choice = {"type": "none"} if provider == "anthropic" else "none"
+    return model.bind_tools(tool_definitions, tool_choice=choice)
+
+
 def create_model(settings: Settings):
     provider = {"google": "google_genai", "gemini": "google_genai"}.get(
         settings.llm_provider, settings.llm_provider

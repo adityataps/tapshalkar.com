@@ -11,8 +11,10 @@ class ScriptedModel:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.inputs = []
+        self.bindings = []
 
-    def bind_tools(self, tools):
+    def bind_tools(self, tools, **kwargs):
+        self.bindings.append(kwargs)
         return self
 
     async def astream(self, messages):
@@ -200,7 +202,7 @@ async def test_graph_records_connect_to_their_tools_and_keep_origins_across_turn
     class RecordingModel:
         calls = 0
 
-        def bind_tools(self, tools):
+        def bind_tools(self, tools, **kwargs):
             return self
 
         async def astream(self, messages):
@@ -309,7 +311,7 @@ async def test_graph_records_connect_to_their_tools_and_keep_origins_across_turn
 
 
 @pytest.mark.asyncio
-async def test_loop_limit_terminates_with_an_explanation_and_closed_spans():
+async def test_round_limit_runs_requested_tools_then_generates_a_final_answer():
     from app.agent.schema import ChatRequest
     from app.tools.registry import ToolRegistry
 
@@ -318,9 +320,14 @@ async def test_loop_limit_terminates_with_an_explanation_and_closed_spans():
             AIMessageChunk(
                 content="",
                 tool_calls=[
-                    {"name": "query_graph", "id": "loop", "args": {"query": "anything"}}
+                    {
+                        "name": "query_graph",
+                        "id": "lookup",
+                        "args": {"query": "anything"},
+                    }
                 ],
-            )
+            ),
+            AIMessageChunk(content="Here is what the available evidence shows."),
         ]
     )
     events = await collect(
@@ -329,8 +336,13 @@ async def test_loop_limit_terminates_with_an_explanation_and_closed_spans():
         model,
         max_tool_rounds=1,
     )
-    assert events[-1]["status"] == "limit"
-    assert any(e["type"] == "error" for e in events)
+    assert events[-1]["status"] == "success"
+    assert not any(e["type"] == "error" for e in events)
+    assert model.bindings[-1]["tool_choice"] == "none"
+    assert any(
+        e.get("action") == "limit" and e["reason"] == "tool_round_limit" for e in events
+    )
+    assert "Here is what" in "".join(e["delta"] for e in events if e["type"] == "text")
     assert {e["id"] for e in events if e["type"] == "span_start"} == {
         e["id"] for e in events if e["type"] == "span_end"
     }
@@ -620,3 +632,117 @@ async def test_existing_observation_can_be_refined_without_losing_old_evidence()
     patch = next(e for e in events if e["type"] == "graph_patch")
     assert patch["nodes"][0]["source_ids"] == ["span:previous-run"]
     assert events[-1]["status"] == "success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested", [1, 3])
+async def test_tool_limit_keeps_successful_results_for_final_answer(requested):
+    from langchain_core.messages import ToolMessage
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry, ToolSpec, Args
+
+    calls = []
+
+    async def lookup():
+        calls.append(1)
+        return {"source": "Spotify", "data": ["Artist A", "Artist B"]}
+
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {"name": "lookup", "id": f"call:{i}", "args": {}}
+                    for i in range(requested)
+                ],
+            ),
+            AIMessageChunk(content="My top artists include Artist A and Artist B."),
+        ]
+    )
+    events = await collect(
+        ChatRequest(messages=[{"role": "user", "content": "favorite artists?"}]),
+        ToolRegistry(
+            [ToolSpec("lookup", "Listening", "Fetch", "music", "Spotify", Args, lookup)]
+        ),
+        model,
+        max_tool_calls=1,
+    )
+    assert len(calls) == 1
+    assert len(model.inputs) == 2
+    results = [m for m in model.inputs[-1] if isinstance(m, ToolMessage)]
+    assert {m.tool_call_id for m in results} == {f"call:{i}" for i in range(requested)}
+    assert any("Artist A" in m.content for m in results)
+    assert model.bindings[-1]["tool_choice"] == "none"
+    assert events[-1]["status"] == "success"
+    assert not any(e["type"] == "error" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_exploration_reserves_output_tokens_for_final_response(monkeypatch):
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    sizes = []
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {"name": "query_graph", "id": "one", "args": {"query": "first"}}
+                ],
+            ),
+            AIMessageChunk(
+                content="",
+                tool_calls=[
+                    {"name": "query_graph", "id": "two", "args": {"query": "second"}}
+                ],
+            ),
+            AIMessageChunk(content="An answer from the available results."),
+        ]
+    )
+
+    def factory(cfg):
+        sizes.append(cfg.llm_max_tokens)
+        return model
+
+    monkeypatch.setattr("app.agent.runtime.create_model", factory)
+    events = await collect(
+        ChatRequest(messages=[{"role": "user", "content": "look up the details"}]),
+        ToolRegistry(),
+        None,
+    )
+    assert sizes == [1600, 1400, 1000]
+    assert model.bindings[-1]["tool_choice"] == "none"
+    assert events[-1]["status"] == "success"
+
+
+@pytest.mark.parametrize(
+    "provider,expected",
+    [("anthropic", {"type": "none"}), ("openai", "none"), ("google_genai", "none")],
+)
+def test_final_response_binding_disables_tools_in_real_adapters(provider, expected):
+    from app.agent.models import create_model, bind_for_phase
+
+    model = create_model(
+        Settings(
+            _env_file=None,
+            llm_provider=provider,
+            llm_model="configured-model",
+            anthropic_api_key="test-placeholder",
+            openai_api_key="test-placeholder",
+            google_api_key="test-placeholder",
+        )
+    )
+    bound = bind_for_phase(
+        model,
+        [
+            {
+                "name": "lookup",
+                "description": "Read",
+                "parameters": {"type": "object", "properties": {}},
+            }
+        ],
+        provider,
+        final=True,
+    )
+    assert bound.kwargs["tool_choice"] == expected

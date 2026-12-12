@@ -93,3 +93,13 @@ All deadlines, retries, cache freshness, budgets and primary/fallback models are
   pass without credentials or remote state. Add these checks to CI with Terraform1.17.3
   and commit provider lock checksums for darwin_arm64/linux_amd64. This supersedes the
   temporary v4 compatibility decision; first live migration still requires reviewed state.
+
+- Tool-limit follow-up: execute calls from the last allowed round, close skipped calls
+  with ToolMessages, and generate a final answer with further tools disabled. Successful
+  replies remain saved normal conversation context; Trace records the limit transition.
+  Raise configurable defaults/local settings to24 calls/8 rounds. Reserve1000 tokens
+  within the existing4000-token total for the answer; input/USD/time caps still apply.
+  Real adapter binding checks cover Anthropic's structured no-tools option plus OpenAI
+  and Gemini. Regression tests use scripted models and mocked streaming, no paid calls.
+  Verification:83 backend,12 frontend unit and6 integrated browser tests pass. Frontend
+  lint/static export, Python correctness/format checks and Terraform validation pass.

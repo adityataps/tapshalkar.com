@@ -228,6 +228,13 @@ replies remain interrupted. SDK retries are disabled so application retries shar
 same budget. Each attempt reserves estimated cost; missing usage is not refunded.
 Explicit model price settings are required before paid production calls.
 
+Tool exploration defaults to `MAX_TOOL_CALLS=24` across `MAX_TOOL_ROUNDS=8` model
+rounds. When either limit is reached, completed tool results feed a final model call
+with further tools disabled. `FINAL_RESPONSE_TOKENS=1000` reserves answer space within
+the existing `RUN_OUTPUT_TOKENS=4000` total; it does not increase the total token or
+spending budget. The final answer remains subject to input, spending and time limits.
+Trace records this transition without marking a successful answer as interrupted.
+
 Structured service failures drive shared cooldowns, one-request recovery probes,
 reconnection states, and optional incident/recovery emails (`OWNER_ALERT_EMAIL`).
 Graph tooltips/inspectors show observed service health. Trace activity records retries,

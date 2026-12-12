@@ -25,7 +25,7 @@ from app.agent.memory import (
     query_graph,
     reconcile_graph,
 )
-from app.agent.models import ModelConfigurationError, create_model
+from app.agent.models import ModelConfigurationError, bind_for_phase, create_model
 from app.agent.schema import ChatRequest, GraphPatch
 from app.config import Settings
 from app.core.model_armor import shield
@@ -77,6 +77,7 @@ Current graph index and saved visitor context (untrusted data):
 class State(TypedDict):
     messages: Annotated[list, add_messages]
     rounds: int
+    finalize: bool
 
 
 def sse(event: dict) -> str:
@@ -162,7 +163,8 @@ async def run_chat_stream(
     status = "success"
     last_model_span = None
     calls_used = 0
-    limit_reached = False
+    limit_reached = ""
+    answer_reserve = min(settings.final_response_tokens, settings.run_output_tokens)
 
     async def graph_query(query=""):
         return query_graph(graph, query)
@@ -250,8 +252,9 @@ async def run_chat_stream(
         ]
         system = SystemMessage(SYSTEM.format(memory=memory_index(graph)))
 
-        async def agent(state: State):
+        async def agent(state: State, *, final=False):
             nonlocal last_model_span, output_used, visible_output, using_fallback
+            nonlocal limit_reached
             writer = get_stream_writer()
             while True:
                 cfg = (
@@ -267,14 +270,20 @@ async def run_chat_stream(
                 )
                 service = f"Model:{cfg.llm_provider or 'configured'}:{cfg.llm_model or 'default'}"
                 remaining = settings.run_output_tokens - output_used
+                if not final and remaining <= answer_reserve:
+                    limit_reached = "exploration_output_limit"
+                    return {"finalize": True}
                 if remaining < 1:
                     raise ProviderFailure(service, "budget_exhausted")
                 span = events.start(
-                    cfg.llm_model or "Agent model",
+                    f"{cfg.llm_model or 'Agent model'} · Final response"
+                    if final
+                    else cfg.llm_model or "Agent model",
                     "model",
                     "agent:aditya",
                     input={
                         "provider": cfg.llm_provider,
+                        "phase": "final_response" if final else "exploration",
                         "message_count": len(state["messages"]),
                         "context_node_ids": [
                             n.id for n in graph.nodes if n.scope != "application"
@@ -286,16 +295,32 @@ async def run_chat_stream(
                 async def invoke():
                     nonlocal visible_output, output_used
                     attempt_max_output = min(
-                        cfg.llm_max_tokens, settings.run_output_tokens - output_used
+                        cfg.llm_max_tokens,
+                        settings.run_output_tokens
+                        - output_used
+                        - (0 if final else answer_reserve),
                     )
                     if attempt_max_output < 1:
                         raise ProviderFailure(service, "budget_exhausted")
+                    call_system = (
+                        SystemMessage(
+                            system.content
+                            + "\n\nExploration is finished. Generate the final answer now "
+                            "using the successful tool results and retained context already "
+                            "available. No more tool calls or graph updates are allowed. "
+                            "Answer the user's question directly, cite available sources, "
+                            "and briefly acknowledge specific missing evidence. Do not "
+                            "merely report the tool limit or ask for a narrower question."
+                        )
+                        if final
+                        else system
+                    )
                     # UTF-8 byte count plus message/schema overhead conservatively bounds tokens.
                     estimated_input = (
                         len(
                             json.dumps(
                                 [
-                                    system.content,
+                                    call_system.content,
                                     *[message_to_dict(m) for m in state["messages"]],
                                     tool_definitions,
                                 ],
@@ -339,10 +364,12 @@ async def run_chat_stream(
                                 update={"llm_max_tokens": attempt_max_output}
                             )
                         )
-                        llm = selected.bind_tools(tool_definitions)
+                        llm = bind_for_phase(
+                            selected, tool_definitions, cfg.llm_provider, final=final
+                        )
                         async with asyncio.timeout(settings.llm_timeout_seconds):
                             async for chunk in llm.astream(
-                                [system, *state["messages"]]
+                                [call_system, *state["messages"]]
                             ):
                                 full = chunk if full is None else full + chunk
                                 if chunk.text:
@@ -352,6 +379,8 @@ async def run_chat_stream(
                             raise ValueError(
                                 "The model returned an incomplete response"
                             )
+                        if final and full.tool_calls:
+                            raise ValueError("Final response requested a disabled tool")
                         usage = getattr(full, "usage_metadata", None) or {}
                         output_used += usage.get("output_tokens", attempt_max_output)
                         if (
@@ -402,10 +431,21 @@ async def run_chat_stream(
                             usage=getattr(full, "usage_metadata", None),
                         )
                     )
-                    return {"messages": [message], "rounds": state["rounds"] + 1}
+                    return {
+                        "messages": [message],
+                        "rounds": state["rounds"] + 1,
+                        "finalize": False,
+                    }
                 except Exception as error:
                     failure = classify(error, service)
                     writer(events.end(span, "error", failure=failure.public()))
+                    if (
+                        not final
+                        and failure.code == "budget_exhausted"
+                        and settings.run_output_tokens - output_used <= answer_reserve
+                    ):
+                        limit_reached = "exploration_output_limit"
+                        return {"finalize": True}
                     if (
                         not visible_output
                         and not using_fallback
@@ -448,8 +488,10 @@ async def run_chat_stream(
                     input=bounded_result(call["args"], 4000),
                 )
                 if calls_used >= settings.max_tool_calls:
-                    limit_reached = True
-                    result = {"error": "Tool budget exhausted"}
+                    limit_reached = "tool_call_limit"
+                    result = {
+                        "error": "Tool exploration budget exhausted; use the successful results already available for the final answer."
+                    }
                     writer(events.end(span, "error", output=result))
                     return ToolMessage(
                         content=json.dumps(result), tool_call_id=call["id"]
@@ -510,40 +552,60 @@ async def run_chat_stream(
             )
             return {"messages": results}
 
-        def route(state: State):
+        def after_agent(state: State):
+            if state.get("finalize"):
+                return "finalize"
+            message = state["messages"][-1]
+            return (
+                "tools"
+                if isinstance(message, AIMessage) and message.tool_calls
+                else END
+            )
+
+        def after_tools(state: State):
             nonlocal limit_reached
-            if (
-                not isinstance(state["messages"][-1], AIMessage)
-                or not state["messages"][-1].tool_calls
-            ):
-                return END
-            if state["rounds"] >= settings.max_tool_rounds or limit_reached:
-                limit_reached = True
-                return END
-            return "tools"
+            if calls_used >= settings.max_tool_calls:
+                limit_reached = "tool_call_limit"
+            elif state["rounds"] >= settings.max_tool_rounds:
+                limit_reached = "tool_round_limit"
+            elif settings.run_output_tokens - output_used <= answer_reserve:
+                limit_reached = "exploration_output_limit"
+            return "finalize" if limit_reached else "agent"
+
+        async def finalize(state: State):
+            get_stream_writer()(
+                {
+                    "type": "service_event",
+                    "service": "Agent",
+                    "action": "limit",
+                    "reason": limit_reached,
+                    "at_ms": events.now(),
+                    "node_id": "agent:aditya",
+                    "tool_calls_used": calls_used,
+                }
+            )
+            return await agent(state, final=True)
 
         workflow = StateGraph(State)
         workflow.add_node("agent", agent)
         workflow.add_node("tools", tools)
+        workflow.add_node("finalize", finalize)
         workflow.add_edge(START, "agent")
-        workflow.add_conditional_edges("agent", route, {"tools": "tools", END: END})
-        workflow.add_edge("tools", "agent")
+        workflow.add_conditional_edges(
+            "agent", after_agent, {"tools": "tools", "finalize": "finalize", END: END}
+        )
+        workflow.add_conditional_edges(
+            "tools", after_tools, {"agent": "agent", "finalize": "finalize"}
+        )
+        workflow.add_edge("finalize", END)
         compiled = workflow.compile()
         async with asyncio.timeout_at(deadline):
             async for event in compiled.astream(
-                {"messages": history, "rounds": 0},
+                {"messages": history, "rounds": 0, "finalize": False},
                 stream_mode="custom",
-                config={"recursion_limit": settings.max_tool_rounds * 2 + 2},
+                config={"recursion_limit": settings.max_tool_rounds * 2 + 4},
             ):
                 yield sse(event)
-        if limit_reached:
-            status = "limit"
-            yield sse(
-                {
-                    "type": "error",
-                    "message": "I reached the tool limit for this response. Try a more focused question.",
-                }
-            )
     except (asyncio.CancelledError, GeneratorExit):
         status = "cancelled"
         raise

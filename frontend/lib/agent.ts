@@ -23,7 +23,7 @@ export interface BrowserState {
 }
 export interface ServiceStatus { service: string; state: "unknown" | "healthy" | "degraded" | "unavailable" | "reconnect_required"; code?: string; retry_at?: number; updated_at?: number }
 export interface ServiceFailure { service: string; code: string; message?: string; retryable?: boolean; retry_after?: number | null }
-export interface ServiceEvent { type: "service_event"; service: string; action: "retry" | "fallback" | "cache_fallback" | "unavailable"; at_ms?: number; attempt?: number; target?: string; observed_at?: string; failure?: ServiceFailure; node_id?: string; edge_id?: string }
+export interface ServiceEvent { type: "service_event"; service: string; action: "retry" | "fallback" | "cache_fallback" | "unavailable" | "limit"; reason?: string; at_ms?: number; attempt?: number; target?: string; observed_at?: string; failure?: ServiceFailure; node_id?: string; edge_id?: string }
 export interface ModelInfo { provider: string; name: string; configured?: boolean; fallback_provider?: string; fallback_name?: string }
 export function nodeService(node: GraphNode, services: ServiceStatus[]) {
   return node.kind === "agent" ? services.filter(service => service.service.startsWith("Model:")).sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))[0]

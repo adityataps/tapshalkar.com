@@ -10,12 +10,13 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_max_tokens: int = Field(default=1600, ge=128, le=8192)
     llm_timeout_seconds: float = Field(default=45, ge=1, le=90)
-    max_tool_rounds: int = Field(default=4, ge=1, le=12)
-    max_tool_calls: int = Field(default=8, ge=1, le=32)
+    max_tool_rounds: int = Field(default=8, ge=1, le=12)
+    max_tool_calls: int = Field(default=24, ge=1, le=32)
     tool_timeout_seconds: float = Field(default=25, ge=1, le=60)
     tool_concurrency: int = Field(default=4, ge=1, le=8)
     run_timeout_seconds: float = Field(default=90, ge=5, le=110)
     run_output_tokens: int = Field(default=4000, ge=128, le=32000)
+    final_response_tokens: int = Field(default=1000, ge=0, le=8192)
     model_input_token_limit: int = Field(default=64000, ge=1024, le=200000)
     fallback_provider: str = ""
     fallback_model: str = ""

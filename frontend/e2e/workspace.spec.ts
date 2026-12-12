@@ -202,3 +202,25 @@ test("admission cooldown stops status polling once the wait expires", async ({ p
   await page.clock.fastForward(60000);
   expect(statusCalls).toBe(afterRecovery);
 });
+
+test("tool-limit final answers remain normal saved replies with a trace notice", async ({ page }) => {
+  const topology = (await (await page.request.get("http://localhost:8010/api/topology")).json()).graph;
+  await page.route("**/api/chat", route => route.fulfill({ contentType: "text/event-stream", body: [
+    { type: "run_start", run_id: "limit-summary", graph: topology },
+    { type: "service_event", service: "Agent", action: "limit", reason: "tool_call_limit", at_ms: 250 },
+    { type: "span_start", id: "summary", name: "Final response", kind: "model", node_id: "agent:aditya", start_ms: 260 },
+    { type: "text", delta: "Your top artists include Artist A and Artist B." },
+    { type: "span_end", id: "summary", status: "success", end_ms: 400, duration_ms: 140 },
+    { type: "done", run_id: "limit-summary", status: "success", duration_ms: 400, graph: topology, context_node_ids: [] },
+  ].map(event => `data: ${JSON.stringify(event)}\n\n`).join("") }));
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your message" }).fill("Who are my favorite artists?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Your top artists include Artist A and Artist B.", { exact: true })).toBeVisible();
+  await expect(page.locator(".conversation-message.assistant")).not.toHaveClass(/excluded/);
+  await page.getByRole("tab", { name: "Trace", exact: true }).click();
+  await expect(page.getByLabel("Service activity")).toContainText("Answering from available results");
+  await page.reload();
+  await expect(page.getByText("Your top artists include Artist A and Artist B.", { exact: true })).toBeVisible();
+  await expect(page.locator(".conversation-message.assistant")).not.toHaveClass(/excluded/);
+});

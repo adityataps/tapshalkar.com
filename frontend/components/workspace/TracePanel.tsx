@@ -22,7 +22,7 @@ export default function TracePanel({ entries, selectedId, focusedSpan, selectedS
     </select></div>
     <Waterfall run={entry.run} active={active} focusedId={focusedSpan?.id} onHover={onHover} onSelect={onSelect} />
     {!!entry.run.events?.length && <ol className="trace-service-events" aria-label="Service activity">
-      {entry.run.events.map((event, index) => <li key={index}><time>{((event.at_ms ?? 0) / 1000).toFixed(1)}s</time><div><strong>{event.action === "fallback" ? "Backup model" : event.action === "cache_fallback" ? "Cached data" : event.action === "retry" ? "Retrying" : "Service unavailable"}</strong><span>{event.service.startsWith("Model:") ? "AI service" : event.service}{event.observed_at ? ` · Last updated ${new Date(event.observed_at).toLocaleString()}` : ""}</span>{event.failure?.message && <small>{event.failure.message}</small>}</div></li>)}
+      {entry.run.events.map((event, index) => <li key={index}><time>{((event.at_ms ?? 0) / 1000).toFixed(1)}s</time><div><strong>{event.action === "fallback" ? "Backup model" : event.action === "cache_fallback" ? "Cached data" : event.action === "retry" ? "Retrying" : event.action === "limit" ? "Answering from available results" : "Service unavailable"}</strong><span>{event.service.startsWith("Model:") ? "AI service" : event.service}{event.observed_at ? ` · Last updated ${new Date(event.observed_at).toLocaleString()}` : ""}</span>{event.failure?.message && <small>{event.failure.message}</small>}</div></li>)}
     </ol>}
     {selected && <section className="span-inspector" key={selected.id}>
       <div className="inspector-heading"><h3>{selected.name}</h3><button className="subtle-button" onClick={onClose}>Close</button></div>

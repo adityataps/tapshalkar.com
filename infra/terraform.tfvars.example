@@ -26,8 +26,9 @@ fallback_model = ""
 agent_runtime_settings = {
   RUN_TIMEOUT_SECONDS = "90"
   RUN_OUTPUT_TOKENS = "4000"
-  MAX_TOOL_ROUNDS = "4"
-  MAX_TOOL_CALLS = "8"
+  FINAL_RESPONSE_TOKENS = "1000"
+  MAX_TOOL_ROUNDS = "8"
+  MAX_TOOL_CALLS = "24"
   # Required before production calls: set current prices for your chosen models.
   # LLM_INPUT_USD_PER_MILLION = "..."
   # LLM_OUTPUT_USD_PER_MILLION = "..."
