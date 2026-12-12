@@ -21,7 +21,7 @@ output "github_actions_sa_email" {
 }
 
 output "backend_cloud_run_url" {
-  description = "Cloud Run service URL (internal)"
+  description = "Public API URL used by the static GitHub Pages frontend"
   value       = google_cloud_run_v2_service.backend.uri
 }
 

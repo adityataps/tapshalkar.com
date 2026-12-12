@@ -1,6 +1,10 @@
 name: Deploy Backend
 
 on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
   push:
     branches: [main]
     paths:
@@ -13,7 +17,20 @@ permissions:
   id-token: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+        working-directory: backend
+      - run: uv run pytest -q
+        working-directory: backend
   deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.PUBLISH_AGENT_BACKEND == 'true'
     runs-on: ubuntu-latest
 
     steps:

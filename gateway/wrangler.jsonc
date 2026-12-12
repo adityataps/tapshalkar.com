@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "portfolio-api-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": false,
+  "routes": [{ "pattern": "api.tapshalkar.com", "custom_domain": true }],
+  "preview_urls": false,
+  "vars": {
+    "ORIGIN_URL": "https://configure-cloud-run-origin.invalid",
+    "ALLOWED_ORIGINS": "https://aditya.tapshalkar.com,https://tapshalkar.com",
+    "POLICY_JSON": "{}",
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "CONTROLS", "class_name": "Controls" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Controls"] }],
+}

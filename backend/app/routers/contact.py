@@ -1,9 +1,11 @@
 import asyncio
 import resend
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, EmailStr
 
 from app.config import settings
+from app.resilience.requests import admit, rejected
+from app.resilience.coordinator import Rejected
 
 router = APIRouter()
 resend.api_key = settings.resend_api_key  # set once at import time
@@ -16,7 +18,11 @@ class ContactRequest(BaseModel):
 
 
 @router.post("/contact")
-async def contact(body: ContactRequest) -> dict:
+async def contact(request: Request, body: ContactRequest):
+    try:
+        await admit(request, "contact")
+    except Rejected as error:
+        return rejected(error)
     try:
         await asyncio.to_thread(
             resend.Emails.send,

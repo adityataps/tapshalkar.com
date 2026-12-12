@@ -65,3 +65,109 @@ variable "github_token" {
   type        = string
   sensitive   = true
 }
+
+variable "trakt_username" {
+  type        = string
+  default     = "adits"
+  description = "Public Trakt profile username; when set, activity reads do not use OAuth."
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{0,80}$", var.trakt_username))
+    error_message = "Use a Trakt username, not a profile URL."
+  }
+}
+
+variable "llm_provider" {
+  description = "Agent model provider: anthropic, openai, or google_genai"
+  type        = string
+  validation {
+    condition     = contains(["anthropic", "openai", "google_genai"], var.llm_provider)
+    error_message = "Choose a supported model provider."
+  }
+}
+
+variable "llm_model" {
+  description = "Model ID supported by the selected provider; configured independently of application code"
+  type        = string
+  validation {
+    condition     = length(trimspace(var.llm_model)) > 0
+    error_message = "Set the model ID before deploying the backend."
+  }
+}
+
+variable "llm_base_url" {
+  description = "Optional custom endpoint for OpenAI-compatible or Anthropic providers"
+  type        = string
+  default     = ""
+}
+
+variable "enabled_integrations" {
+  description = "Integrations with provisioned Secret Manager versions"
+  type        = set(string)
+  default     = ["github", "spotify", "steam", "trakt", "firecrawl"]
+  validation {
+    condition     = length(setsubtract(var.enabled_integrations, toset(["github", "spotify", "steam", "trakt", "firecrawl"]))) == 0
+    error_message = "Unknown integration."
+  }
+}
+
+variable "use_github_pages" {
+  description = "Switch website DNS to GitHub Pages after validating a Pages deployment"
+  type        = bool
+  default     = false
+}
+
+variable "publish_website_pages" {
+  description = "Enable the GitHub Pages deployment job after configuring the repository's Pages settings"
+  type        = bool
+  default     = false
+}
+
+variable "publish_agent_backend" {
+  description = "Enable backend deployment after provisioning the agent's model and integration settings"
+  type        = bool
+  default     = false
+}
+
+variable "fallback_provider" {
+  description = "Optional backup provider; blank disables automatic failover"
+  type        = string
+  default     = ""
+  validation {
+    condition     = contains(["", "anthropic", "openai", "google_genai"], var.fallback_provider)
+    error_message = "Choose a supported provider or leave blank."
+  }
+}
+variable "fallback_model" {
+  type        = string
+  default     = ""
+  description = "Model ID for the optional backup provider"
+}
+variable "gateway_required" {
+  type        = bool
+  default     = true
+  description = "Require signed Cloudflare gateway calls; disable only for local development"
+}
+variable "gateway_url" {
+  type        = string
+  default     = "https://api.tapshalkar.com"
+  description = "Cloudflare API gateway URL; also used for authenticated coordinator RPC"
+}
+variable "backend_request_concurrency" {
+  type        = number
+  default     = 16
+  description = "Per-instance HTTP concurrency; strict chat concurrency lives in the gateway"
+}
+variable "agent_runtime_settings" {
+  type        = map(string)
+  default     = {}
+  description = "Additional nonsecret backend settings: prices, token budgets, timeouts, retries, cache freshness and owner alert email. Credentials belong in Secret Manager."
+  validation {
+    condition = alltrue([for key in keys(var.agent_runtime_settings) : contains([
+      "LLM_MAX_TOKENS", "LLM_TIMEOUT_SECONDS", "LLM_INPUT_USD_PER_MILLION", "LLM_OUTPUT_USD_PER_MILLION",
+      "FALLBACK_BASE_URL", "FALLBACK_INPUT_USD_PER_MILLION", "FALLBACK_OUTPUT_USD_PER_MILLION",
+      "RUN_TIMEOUT_SECONDS", "RUN_OUTPUT_TOKENS", "FINAL_RESPONSE_TOKENS", "MODEL_INPUT_TOKEN_LIMIT", "MAX_TOOL_ROUNDS", "MAX_TOOL_CALLS", "TOOL_CONCURRENCY", "TOOL_TIMEOUT_SECONDS",
+      "PROVIDER_RETRIES", "RETRY_BASE_SECONDS", "RECENT_STALE_SECONDS", "CONTENT_STALE_SECONDS", "OWNER_ALERT_EMAIL", "ALERT_FROM_EMAIL"
+    ], key)])
+    error_message = "Only supported nonsecret runtime settings belong in this map."
+  }
+}

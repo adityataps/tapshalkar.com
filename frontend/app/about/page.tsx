@@ -16,7 +16,8 @@ export default function About() {
           knowledge systems, and real-world product.
         </p>
         <p>
-          Currently building tapshalkar.com. Previously various things.
+          Currently building tapshalkar.com. Explore my timeline for education,
+          experience, and projects, or ask my AI representative on the homepage.
         </p>
         <ul className="space-y-1 pt-2">
           {[
