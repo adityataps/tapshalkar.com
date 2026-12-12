@@ -284,7 +284,7 @@ export default function Workspace() {
         })}
       </div>
       {(unavailable || usingBackup || retryAt > serviceClock) && <div className="model-notice" role="status">
-        {unavailable ? <>Chat is temporarily unavailable. You can still browse <Link href="/about/">About</Link>, <Link href="/timeline/">Timeline</Link>, <a href="https://adityataps.github.io/resume/Resume_Aditya_Tapshalkar.pdf">Resume</a>, and <Link href="/blog/">Writing</Link>.</>
+        {unavailable ? <>Chat is temporarily unavailable. You can still browse <Link href="/about/">About</Link>, <Link href="/timeline/">Timeline</Link>, <a href="https://adityataps.github.io/resume/resume.pdf">Resume</a>, and <Link href="/blog/">Writing</Link>.</>
           : retryAt > serviceClock ? "Chat is taking a short break. Please try again shortly." : "Using a backup model while the primary service recovers."}
       </div>}
       <form className="chat-composer" onSubmit={event => { event.preventDefault(); void send(input); }}>

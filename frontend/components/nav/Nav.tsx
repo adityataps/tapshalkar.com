@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 const links = [
   { href: "/about", label: "About" },
   { href: "/timeline", label: "Timeline" },
-  { href: "https://adityataps.github.io/resume/Resume_Aditya_Tapshalkar.pdf", label: "Resume" },
+  { href: "https://adityataps.github.io/resume/resume.pdf", label: "Resume" },
   { href: "/blog", label: "Writing" },
 ];
 

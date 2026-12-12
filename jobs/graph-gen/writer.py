@@ -86,6 +86,7 @@ async def write_outputs(
     now: NowSnapshot,
     currently: dict,
     bio: str = "",
+    resume: str = "",
 ) -> None:
     uploads = {
         "graph.json": _serialise(graph),
@@ -96,3 +97,7 @@ async def write_outputs(
     await asyncio.to_thread(_sync_upload, bucket, uploads)
     if bio:
         await asyncio.to_thread(_upload_text, bucket, "bio.md", bio)
+    if resume:
+        # The backend chatbot reads this object for per-turn resume context;
+        # graph-gen is now its only writer (the resume-parser function is gone).
+        await asyncio.to_thread(_upload_text, bucket, "resume_parsed.md", resume)

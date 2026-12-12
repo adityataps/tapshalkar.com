@@ -3,9 +3,10 @@
 The agent-centered rework replaces frontend GCS deployment with GitHub Pages.
 See the root README's deployment/cutover section for current instructions.
 Frontend and backend checks run on PRs; publishing is gated by
-`PUBLISH_WEBSITE_PAGES` and `PUBLISH_AGENT_BACKEND`. `PUBLIC_API_URL` is baked
-into the static frontend. Graph synthesis and resume OCR workflows are manual-only
-and disabled unless their legacy enablement variables are set. The setup notes
+`PUBLISH_WEBSITE_PAGES`, `PUBLISH_AGENT_BACKEND`, and `PUBLISH_API_GATEWAY`.
+`PUBLIC_API_URL` is baked into the static frontend and points to the gateway when
+production gateway authentication is enabled. Graph synthesis is manual-only and
+requires its legacy enablement variable. The resume OCR pipeline has been removed. The setup notes
 below describe the previous GCS/CDN deployment.
 
 Configure these in **GitHub → Settings → Secrets and variables → Actions**.

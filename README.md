@@ -22,7 +22,8 @@ used to answer, and explore the conversation's evolving graph.
   uses bounded text matching and relationship traversal. No embeddings/Voyage service.
 
 Apple Books, Health, BookOrbit, and homelab integrations are deferred. `jobs/graph-gen/`
-and resume OCR infrastructure are legacy migration assets, outside the new runtime.
+is a legacy migration asset, outside the new runtime. The old resume OCR pipeline
+has already been removed on main.
 
 ## Local development
 

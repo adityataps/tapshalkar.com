@@ -5,7 +5,7 @@ locals {
 resource "github_actions_variable" "public_api_url" {
   repository    = local.github_repo_name
   variable_name = "PUBLIC_API_URL"
-  value         = google_cloud_run_v2_service.backend.uri
+  value         = var.gateway_required ? var.gateway_url : google_cloud_run_v2_service.backend.uri
 }
 
 resource "github_actions_variable" "publish_website_pages" {
@@ -60,21 +60,6 @@ import {
   id = "tapshalkar.com:CDN_URL_MAP"
 }
 
-import {
-  to = github_actions_variable.resume_parser_sa
-  id = "tapshalkar.com:RESUME_PARSER_SA"
-}
-
-import {
-  to = github_actions_variable.resume_uploads_topic
-  id = "tapshalkar.com:RESUME_UPLOADS_TOPIC"
-}
-
-import {
-  to = github_actions_variable.document_ai_processor_name
-  id = "tapshalkar.com:DOCUMENT_AI_PROCESSOR_NAME"
-}
-
 resource "github_actions_variable" "gcp_project_id" {
   repository    = local.github_repo_name
   variable_name = "GCP_PROJECT_ID"
@@ -121,22 +106,4 @@ resource "github_actions_variable" "cdn_url_map" {
   repository    = local.github_repo_name
   variable_name = "CDN_URL_MAP"
   value         = google_compute_url_map.default.name
-}
-
-resource "github_actions_variable" "resume_parser_sa" {
-  repository    = local.github_repo_name
-  variable_name = "RESUME_PARSER_SA"
-  value         = google_service_account.resume_parser.email
-}
-
-resource "github_actions_variable" "resume_uploads_topic" {
-  repository    = local.github_repo_name
-  variable_name = "RESUME_UPLOADS_TOPIC"
-  value         = google_pubsub_topic.resume_uploads.name
-}
-
-resource "github_actions_variable" "document_ai_processor_name" {
-  repository    = local.github_repo_name
-  variable_name = "DOCUMENT_AI_PROCESSOR_NAME"
-  value         = google_document_ai_processor.resume_ocr.id
 }

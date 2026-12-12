@@ -58,3 +58,5 @@ resource "cloudflare_ruleset" "website_redirects" {
     }
   }
 }
+
+# semver.tapshalkar.com is owned by semver-university/infra, not this state.

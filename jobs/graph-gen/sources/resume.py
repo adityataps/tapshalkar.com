@@ -1,26 +1,35 @@
 import asyncio
-from google.cloud import storage
+import io
 
-RESUME_OBJECT = "resume_parsed.md"
+import httpx
+from pypdf import PdfReader
 
-
-def _sync_fetch(bucket_name: str) -> str:
-    client = storage.Client()
-    blob = client.bucket(bucket_name).blob(RESUME_OBJECT)
-    if not blob.exists():
-        return ""
-    return blob.download_as_text()
+# Stable GH Pages alias from the adityataps/resume repo — always deployed
+# regardless of the default profile's output_name (see prepare_pages.py).
+RESUME_URL = "https://adityataps.github.io/resume/resume.pdf"
 
 
-async def fetch_resume(bucket_name: str) -> str:
-    """Fetch the parsed resume from GCS. Returns empty string if not yet generated."""
+def _extract_pdf_text(pdf_bytes: bytes) -> str:
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+async def fetch_resume() -> str:
+    """Fetch the resume PDF from GitHub Pages and extract its text.
+
+    Returns empty string if unavailable.
+    """
     try:
-        text = await asyncio.to_thread(_sync_fetch, bucket_name)
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            resp = await client.get(RESUME_URL)
+            resp.raise_for_status()
+        text = await asyncio.to_thread(_extract_pdf_text, resp.content)
+        text = text.strip()
         if text:
-            print(f"Loaded {RESUME_OBJECT} ({len(text)} chars)")
+            print(f"Loaded resume from {RESUME_URL} ({len(text)} chars)")
         else:
-            print(f"{RESUME_OBJECT} not found in GCS — skipping")
+            print(f"{RESUME_URL} returned no extractable text — skipping")
         return text
     except Exception as e:
-        print(f"Failed to load {RESUME_OBJECT}: {e}")
+        print(f"Failed to load resume from {RESUME_URL}: {e}")
         return ""
