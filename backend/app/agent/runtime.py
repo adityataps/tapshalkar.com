@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from langchain_core.messages import (
     AIMessage,
+    HumanMessage,
     SystemMessage,
     ToolMessage,
     message_chunk_to_message,
@@ -302,26 +303,25 @@ async def run_chat_stream(
                     )
                     if attempt_max_output < 1:
                         raise ProviderFailure(service, "budget_exhausted")
-                    call_system = (
-                        SystemMessage(
-                            system.content
-                            + "\n\nExploration is finished. Generate the final answer now "
-                            "using the successful tool results and retained context already "
-                            "available. No more tool calls or graph updates are allowed. "
-                            "Answer the user's question directly, cite available sources, "
-                            "and briefly acknowledge specific missing evidence. Do not "
-                            "merely report the tool limit or ask for a narrower question."
+                    call_messages = [system, *state["messages"]]
+                    if final:
+                        # Keep the prefix unchanged for signed/preserved reasoning.
+                        call_messages.append(
+                            HumanMessage(
+                                "Exploration is finished. Generate the final answer now "
+                                "using the successful tool results and retained context already "
+                                "available. No more tool calls or graph updates are allowed. "
+                                "Answer the user's question directly, cite available sources, "
+                                "and briefly acknowledge specific missing evidence. Do not "
+                                "merely report the tool limit or ask for a narrower question."
+                            )
                         )
-                        if final
-                        else system
-                    )
                     # UTF-8 byte count plus message/schema overhead conservatively bounds tokens.
                     estimated_input = (
                         len(
                             json.dumps(
                                 [
-                                    call_system.content,
-                                    *[message_to_dict(m) for m in state["messages"]],
+                                    *[message_to_dict(m) for m in call_messages],
                                     tool_definitions,
                                 ],
                                 default=str,
@@ -368,9 +368,7 @@ async def run_chat_stream(
                             selected, tool_definitions, cfg.llm_provider, final=final
                         )
                         async with asyncio.timeout(settings.llm_timeout_seconds):
-                            async for chunk in llm.astream(
-                                [call_system, *state["messages"]]
-                            ):
+                            async for chunk in llm.astream(call_messages):
                                 full = chunk if full is None else full + chunk
                                 if chunk.text:
                                     visible_output = True

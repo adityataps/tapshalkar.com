@@ -103,3 +103,9 @@ All deadlines, retries, cache freshness, budgets and primary/fallback models are
   and Gemini. Regression tests use scripted models and mocked streaming, no paid calls.
   Verification:83 backend,12 frontend unit and6 integrated browser tests pass. Frontend
   lint/static export, Python correctness/format checks and Terraform validation pass.
+- Local Claude5.5 follow-up: finalization must preserve the original request prefix
+  when signed thinking is returned. Append the final-answer instruction after tool
+  results instead of rewriting the system prompt. A RED→GREEN regression checks the
+  actual Anthropic request serialization, including empty signed thinking blocks and
+  the appended instruction.84 backend tests pass; no paid verification calls were used.
+  Local backend reload clears the circuit opened by the rejected request.

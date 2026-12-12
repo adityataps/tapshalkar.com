@@ -746,3 +746,48 @@ def test_final_response_binding_disables_tools_in_real_adapters(provider, expect
         final=True,
     )
     assert bound.kwargs["tool_choice"] == expected
+
+
+@pytest.mark.asyncio
+async def test_final_response_preserves_the_provider_prefix_and_signed_thinking():
+    from app.agent.models import create_model
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    thinking = {"type": "thinking", "thinking": "", "signature": "signed-reasoning"}
+    model = ScriptedModel(
+        [
+            AIMessageChunk(
+                content=[thinking],
+                tool_calls=[{"name": "query_graph", "id": "lookup", "args": {}}],
+            ),
+            AIMessageChunk(content="An answer from the available context."),
+        ]
+    )
+    events = await collect(
+        ChatRequest(messages=[{"role": "user", "content": "Read the graph first."}]),
+        ToolRegistry(),
+        model,
+        max_tool_rounds=1,
+        llm_provider="anthropic",
+    )
+    assert events[-1]["status"] == "success"
+    adapter = create_model(
+        Settings(
+            _env_file=None,
+            llm_provider="anthropic",
+            llm_model="claude-opus-5-5",
+            anthropic_api_key="test-placeholder",
+        )
+    )
+    first = adapter._get_request_payload(model.inputs[0])
+    final = adapter._get_request_payload(model.inputs[-1])
+    assert final["system"] == first["system"]
+    assert final["messages"][: len(first["messages"])] == first["messages"]
+    assert final["messages"][1]["content"][0] == thinking
+    # Anthropic merges the appended instruction after tool results in the user turn.
+    tail = final["messages"][-1]["content"]
+    assert tail[0]["type"] == "tool_result"
+    assert tail[-1]["type"] == "text"
+    assert "Generate the final answer" in tail[-1]["text"]
+    assert model.bindings[-1]["tool_choice"] == {"type": "none"}
