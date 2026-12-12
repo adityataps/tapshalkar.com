@@ -118,3 +118,7 @@ All deadlines, retries, cache freshness, budgets and primary/fallback models are
   graph tool: Anthropic drops top-level union constraints, so enforce nonempty changes
   server-side and describe the requirement in the compatible object schema.
   Verification:89 backend tests pass with warnings treated as errors; no paid calls.
+- Graph palette follow-up: color by node type using a shared typed palette for the
+  canvas, tooltip, inspector, legend and keyboard node browser. Agent red, Tool blue,
+  Observation amber, Context purple, Entity green. Fresh browser fixture with all five
+  types verifies colors;12 unit/6 browser tests, frontend lint and static export pass.

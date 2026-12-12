@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { DOMAIN_COLORS, nodeService, type ServiceStatus, type ConversationGraph, type GraphNode, type Span } from "@/lib/agent";
+import { NODE_TYPE_COLORS, nodeService, type ServiceStatus, type ConversationGraph, type GraphNode, type Span } from "@/lib/agent";
 
 const TopologyCanvas = dynamic(() => import("./TopologyCanvas"), { ssr: false,
   loading: () => <div className="topology-canvas graph-loading">Loading the graph…</div> });
@@ -15,14 +15,13 @@ interface Props {
 
 export default function GraphPanel({ services = [], graph, spans, focusedSpan, selectedNode, onSelectNode, onForget, onHoverEdge, onSelectEdge, active, onExpand }: Props) {
   const selectedService = selectedNode ? nodeService(selectedNode, services) : undefined;
-  const domains = [...new Set(graph.nodes.filter(n => n.kind === "tool").map(n => n.domain ?? "general"))];
   return <section className="graph-panel" aria-label="Agent tools and conversation memory">
     <TopologyCanvas services={services} graph={graph} spans={spans} focusedSpan={focusedSpan} selectedNodeId={selectedNode?.id ?? null}
       onSelectNode={onSelectNode} onHoverEdge={onHoverEdge} onSelectEdge={onSelectEdge} active={active} />
-    <div className="graph-legend">{domains.map(domain => <span key={domain}><i style={{ background: DOMAIN_COLORS[domain] }} />{domain}</span>)}</div>
+    <div className="graph-legend">{Object.entries(NODE_TYPE_COLORS).map(([kind, color]) => <span key={kind}><i style={{ background: color }} />{kind.charAt(0).toUpperCase() + kind.slice(1)}</span>)}</div>
     <div className="graph-help">Hover for labels; drag to rearrange. Select a connection to inspect its recorded calls.</div>
     {selectedNode && <div className="node-inspector" key={selectedNode.id}>
-      <div className="inspector-heading"><span className="node-kind">{selectedNode.kind}{selectedNode.scope === "browser" ? " · saved across conversations" : ""}</span>
+      <div className="inspector-heading"><span className="node-kind" style={{ color: NODE_TYPE_COLORS[selectedNode.kind] }}>{selectedNode.kind}{selectedNode.scope === "browser" ? " · saved across conversations" : ""}</span>
         <button className="subtle-button" onClick={() => onSelectNode(null)} aria-label="Close node details">Close</button></div>
       <h3>{selectedNode.label}</h3>
       {selectedNode.provider && <p className="node-provider">{selectedNode.provider}{selectedNode.available === false ? " · unavailable" : ""}</p>}
@@ -38,7 +37,7 @@ export default function GraphPanel({ services = [], graph, spans, focusedSpan, s
     </div>}
     <details className="node-browser"><summary>Browse nodes with your keyboard</summary><div>
       {graph.nodes.map(node => <button key={node.id} onClick={() => onSelectNode(node)} aria-pressed={selectedNode?.id === node.id}>
-        <i style={{ background: DOMAIN_COLORS[node.domain ?? "general"] }} />{node.label}<span>{node.kind}</span></button>)}
+        <i style={{ background: NODE_TYPE_COLORS[node.kind] }} />{node.label}<span>{node.kind}</span></button>)}
     </div></details>
   </section>;
 }

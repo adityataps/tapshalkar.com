@@ -50,9 +50,9 @@ export type AgentEvent =
   | { type: "error"; message: string; failure?: ServiceFailure }
   | { type: "done"; run_id: string; status: string; duration_ms: number; graph: ConversationGraph; context_node_ids: string[] };
 
-export const DOMAIN_COLORS: Record<Domain, string> = {
-  general: "#ef4444", career: "#eab86f", projects: "#77a8e8", music: "#7bbf8c",
-  watching: "#c08ddc", gaming: "#65c4c9", web: "#dc9b77", memory: "#b1a0e1",
+export const NODE_TYPE_COLORS: Record<NodeKind, string> = {
+  agent: "#ef4444", tool: "#77a8e8", observation: "#eab86f",
+  context: "#b1a0e1", entity: "#7bbf8c",
 };
 export const apiUrl = (path: string) => `${(process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "")}/api/${path}`;
 export const emptyGraph = (): ConversationGraph => ({ nodes: [], edges: [] });

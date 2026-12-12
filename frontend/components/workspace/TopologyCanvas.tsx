@@ -2,7 +2,7 @@
 
 import ForceGraph2D, { type ForceGraphMethods } from "react-force-graph-2d";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DOMAIN_COLORS, nodeService, type ServiceStatus, type ConversationGraph, type GraphNode, type Span } from "@/lib/agent";
+import { NODE_TYPE_COLORS, nodeService, type ServiceStatus, type ConversationGraph, type GraphNode, type Span } from "@/lib/agent";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { forceX, forceY, forceCollide } = require("d3-force-3d");
 
@@ -150,7 +150,7 @@ export default function TopologyCanvas({ services = [], graph, spans, focusedSpa
         label.className = "graph-node-label";
         const kind = document.createElement("span");
         kind.className = "graph-tooltip-kind";
-        kind.style.color = DOMAIN_COLORS[node.domain ?? "general"];
+        kind.style.color = NODE_TYPE_COLORS[node.kind];
         kind.textContent = node.kind;
         const title = document.createElement("strong");
         title.textContent = node.label;
@@ -197,7 +197,7 @@ export default function TopologyCanvas({ services = [], graph, spans, focusedSpa
       linkDirectionalParticleWidth={2} linkDirectionalParticleColor={() => "#ef4444"}
       nodeCanvasObject={(node, ctx, scale) => {
         const focused = node.id === selectedNodeId || node.id === hoverNode || focusedNodes.has(node.id);
-        const color = DOMAIN_COLORS[node.domain ?? "general"];
+        const color = NODE_TYPE_COLORS[node.kind];
         const now = performance.now(); node.appearedAt ??= now;
         const reveal = reducedMotion ? 1 : enter(now - node.appearedAt);
         const radius = 5 / scale * (0.85 + 0.15 * reveal);
