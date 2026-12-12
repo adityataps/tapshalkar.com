@@ -81,3 +81,15 @@ All deadlines, retries, cache freshness, budgets and primary/fallback models are
   isolated init with Cloudflare5.30/Google8.12 proves existing zone/record/rules schema
   invalid; Cloudflare4.52.11/Google8.12 validates successfully. A state-aware v5 upgrade
   is separate work; cost if deferred: remain on the compatible v4 provider meanwhile.
+
+- User steering supersedes the temporary Cloudflarev4 ruling: implement v5 now.
+  DNS uses v5 filter/FQDN/record/object-rule schema with explicit moved blocks for
+  apex,www,subdomain; require Terraform>=1.8 and Cloudflare>=5.29. Configuration is
+  validated with fresh providers; no remote state, live DNS plan or apply is authorized
+  by this change. Deployment must verify the documented v4 stepping stone and backup.
+
+- v5 verification: fresh init selects Cloudflare5.30.0/Google8.12.0. Two isolated
+  mock-provider plan tests cover legacy and Pages DNS/redirect/API URL behavior and
+  pass without credentials or remote state. Add these checks to CI with Terraform1.17.3
+  and commit provider lock checksums for darwin_arm64/linux_amd64. This supersedes the
+  temporary v4 compatibility decision; first live migration still requires reviewed state.

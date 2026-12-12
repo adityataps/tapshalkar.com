@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.7"
+  required_version = ">= 1.8"
 
   required_providers {
     google = {
@@ -7,9 +7,8 @@ terraform {
       version = "~> 8.11"
     }
     cloudflare = {
-      source = "cloudflare/cloudflare"
-      # Existing DNS resource/state addresses use v4; migrate them explicitly before v5.
-      version = "~> 4.52"
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.29"
     }
     github = {
       source  = "integrations/github"

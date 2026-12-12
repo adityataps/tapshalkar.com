@@ -245,3 +245,7 @@ refine an aggregate using its retained evidence: separate entities, dated observ
 groups, and source-tool connections. Stable service IDs share the same entity between
 groups (for example Skyrim in both recent and most-played Steam lists). Graph queries
 accept exact record IDs; refining an old snapshot preserves its original provenance.
+
+Cloudflare uses provider v5 with explicit DNS resource moves and Terraform >=1.8.
+Before applying the first live v5 plan, follow the [state migration notes](docs/deployment/cloudflare-v5.md).
+The provider/state migration and GitHub Pages DNS cutover are separate deployment steps.
