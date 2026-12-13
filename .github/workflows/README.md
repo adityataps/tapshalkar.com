@@ -1,38 +1,53 @@
-# GitHub Actions — Required Repository Variables & Secrets
+# GitHub Actions
 
-The agent-centered rework replaces frontend GCS deployment with GitHub Pages.
-See the root README's deployment/cutover section for current instructions.
-Frontend and backend checks run on PRs; publishing is gated by
-`PUBLISH_WEBSITE_PAGES`, `PUBLISH_AGENT_BACKEND`, and `PUBLISH_API_GATEWAY`.
-`PUBLIC_API_URL` is baked into the static frontend and points to the gateway when
-production gateway authentication is enabled. Graph synthesis is manual-only and
-requires its legacy enablement variable. The resume OCR pipeline has been removed. The setup notes
-below describe the previous GCS/CDN deployment.
+`ci.yml` runs on every pull request and main push:
 
-Configure these in **GitHub → Settings → Secrets and variables → Actions**.
+- Python 3.13 lockfile checks and tests for the backend and retained legacy graph job.
+- Frontend unit tests, TypeScript checks, lint, and static build.
+- Gateway TypeScript checks, policy and Durable Object tests, and deployment dry run.
+- Terraform formatting, validation, and mock-provider rollout tests without cloud access.
 
-## Repository Variables
+The deployment workflows also check their components before publishing. PR checks
+need no production credentials and make no paid model calls. Browser regression
+tests are run separately with `npm run test:e2e`; see the root README for local setup.
 
-| Variable | Value |
+## Production publishing
+
+Publishing requires main plus the corresponding repository variable:
+
+| Workflow | Enablement variable | Destination |
+|---|---|---|
+| `deploy-frontend.yml` | `PUBLISH_WEBSITE_PAGES=true` | GitHub Pages, `github-pages` environment |
+| `deploy-backend.yml` | `PUBLISH_AGENT_BACKEND=true` | Cloud Run |
+| `deploy-gateway.yml` | `PUBLISH_API_GATEWAY=true` | Cloudflare Worker, `api-gateway` environment |
+
+Terraform manages `PUBLIC_API_URL` (compiled into the frontend), the frontend and
+backend publishing variables, and the backend's GCP/WIF/image variables:
+`GCP_PROJECT_ID`, `GCP_REGION`, `WIF_PROVIDER`, `WIF_SERVICE_ACCOUNT`, and `BACKEND_IMAGE`.
+
+The `api-gateway` environment needs:
+
+| Setting | Kind |
 |---|---|
-| `GCP_PROJECT_ID` | GCP project ID |
-| `GCP_REGION` | `us-central1` |
-| `GCS_BUCKET` | value from `terraform output -raw bucket_name` |
-| `WIF_PROVIDER` | value from `terraform output -raw wif_provider` |
-| `WIF_SERVICE_ACCOUNT` | value from `terraform output -raw github_actions_sa_email` |
-| `BACKEND_IMAGE` | `us-central1-docker.pkg.dev/YOUR_PROJECT/tapshalkar/backend` |
-| `JOB_IMAGE` | `us-central1-docker.pkg.dev/YOUR_PROJECT/tapshalkar/graph-gen` |
-| `CDN_URL_MAP` | `tapshalkar-url-map` |
+| `CLOUDFLARE_WORKERS_API_TOKEN` | Secret with Workers deployment permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | Variable |
+| `BACKEND_ORIGIN_URL` | Variable containing the Cloud Run HTTPS origin |
+| `GATEWAY_POLICY_JSON` | Optional variable overriding shared limits and budgets |
 
-## Repository Secrets
+Model and integration credentials live in Google Secret Manager and are injected
+into Cloud Run. The identical gateway shared secret must be provisioned in Secret
+Manager and as the Worker's `GATEWAY_SHARED_SECRET`; CI does not print or install it.
+See the root README and `gateway/README.md` for provisioning and cutover order.
 
-| Secret | Value |
-|---|---|
-| `ANTHROPIC_API_KEY` | Anthropic API key |
-| `GITHUB_TOKEN` | Personal Access Token (PAT) with `public_repo` scope — needed by the graph-gen job to read repository data. NOT the auto-provided `GITHUB_TOKEN` from Actions. |
-| `SPOTIFY_CLIENT_ID` | Spotify app client ID |
-| `SPOTIFY_CLIENT_SECRET` | Spotify app client secret |
-| `SPOTIFY_REFRESH_TOKEN` | Spotify refresh token |
-| `STEAM_API_KEY` | Steam web API key |
-| `STEAM_USER_ID` | Steam user ID |
-| `RESEND_API_KEY` | Resend API key |
+## Legacy graph job
+
+`deploy-job.yml` is manual-only and requires `ENABLE_LEGACY_GRAPH_JOB=true`.
+Its `JOB_IMAGE` variable and retained GCP resources support rollback. The scheduler
+is paused after the agent rollout. Legacy GCS/CDN variables are not needed for Pages.
+
+## Dependency updates
+
+Dependabot covers frontend and gateway npm packages, both uv projects, Terraform,
+and Actions. Unsupported major ESLint/TypeScript frontend upgrades are deferred
+until the installed Next.js lint configuration supports them. Keep `npm ci` peer
+dependency checks enabled so incompatible proposals fail before deployment.
