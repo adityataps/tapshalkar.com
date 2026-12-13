@@ -12,6 +12,18 @@ updates:
       # eslint-plugin-react (via eslint-config-next) doesn't support ESLint 10 yet.
       - dependency-name: "eslint"
         update-types: ["version-update:semver-major"]
+      # eslint-config-next 16.5.1 requires TypeScript <6.1; revisit with Next.js upgrades.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "npm"
+    directory: "/gateway"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-gateway:
+        patterns:
+          - "*"
 
   # "uv" (not "pip") so Dependabot updates uv.lock alongside pyproject.toml.
   - package-ecosystem: "uv"
