@@ -18,7 +18,8 @@ resource "google_artifact_registry_repository" "tapshalkar" {
     id     = "delete-old"
     action = "DELETE"
     condition {
-      older_than = "0s"
+      # The API normalizes a zero age to empty; match all tags explicitly.
+      tag_state = "ANY"
     }
   }
 }
