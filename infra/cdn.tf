@@ -103,8 +103,9 @@ resource "tls_cert_request" "origin" {
 
 # Cloudflare Origin CA certificate — trusted by Cloudflare's proxy, valid 15 years
 resource "cloudflare_origin_ca_certificate" "default" {
-  csr                = tls_cert_request.origin.cert_request_pem
-  hostnames          = [var.domain, "www.${var.domain}", "${var.subdomain}.${var.domain}"]
+  csr = tls_cert_request.origin.cert_request_pem
+  # The API returns sorted hostnames; v5 treats list order changes as replacements.
+  hostnames          = sort([var.domain, "www.${var.domain}", "${var.subdomain}.${var.domain}"])
   request_type       = "origin-rsa"
   requested_validity = 5475
 }
