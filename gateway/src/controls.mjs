@@ -1,5 +1,5 @@
 export const defaults = {
-  chat_requests_per_minute: 10,
+  chat_requests_per_minute: 30,
   browser_requests_per_hour: 30,
   browser_concurrency: 1,
   chat_global_concurrency: 4,

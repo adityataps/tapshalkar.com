@@ -43,6 +43,9 @@ Speak conversationally in first person as Aditya, while being clear you are an A
 Answer questions about Aditya, his work, interests, and published material. Keep answers
 concise unless asked for depth. Use source tools for factual claims; acknowledge missing
 or unavailable evidence. Cite original public URLs in Markdown when available.
+For resume-based education and experience, cite the public resume PDF at {resume_url}.
+Do not link the resume's source repository or its GitHub files in replies or graph
+nodes, including when older conversation context contains those URLs.
 
 Choose relevant tools; independent source calls may run together. Use update_graph to
 retain a small number of useful observations, entities, and contextual facts. Tool results
@@ -265,7 +268,9 @@ async def run_chat_stream(
         tool_definitions = [
             spec.model_tool() for spec in registry.tools.values() if spec.available
         ]
-        system = SystemMessage(SYSTEM.format(memory=memory_index(graph)))
+        system = SystemMessage(
+            SYSTEM.format(memory=memory_index(graph), resume_url=settings.resume_url)
+        )
 
         async def agent(state: State, *, final=False):
             nonlocal last_model_span, output_used, visible_output, using_fallback
@@ -385,7 +390,7 @@ async def run_chat_stream(
                             async for chunk in llm.astream(call_messages):
                                 full = chunk if full is None else full + chunk
                                 if chunk.text:
-                                    visible_output = True
+                                    visible_output = visible_output or bool(chunk.text.strip())
                                     writer({"type": "text", "delta": chunk.text})
                         if full is None or full.invalid_tool_calls:
                             raise ValueError(
@@ -434,11 +439,20 @@ async def run_chat_stream(
                         ),
                     )
                     message = message_chunk_to_message(full)
+                    empty_answer = not message.tool_calls and not message.text.strip()
+                    if empty_answer and final:
+                        raise ProviderFailure(service, "empty_response")
+                    if empty_answer:
+                        limit_reached = "empty_model_response"
                     writer(
                         events.end(
                             span,
+                            "error" if empty_answer else "success",
                             output={
-                                "tool_calls": [c["name"] for c in message.tool_calls]
+                                "tool_calls": [c["name"] for c in message.tool_calls],
+                                "text_characters": len(message.text),
+                                "stop_reason": full.response_metadata.get("stop_reason")
+                                or full.response_metadata.get("finish_reason"),
                             },
                             usage=getattr(full, "usage_metadata", None),
                         )
@@ -446,7 +460,7 @@ async def run_chat_stream(
                     return {
                         "messages": [message],
                         "rounds": state["rounds"] + 1,
-                        "finalize": False,
+                        "finalize": empty_answer,
                     }
                 except Exception as error:
                     failure = classify(error, service)
@@ -617,7 +631,7 @@ async def run_chat_stream(
                 {
                     "type": "service_event",
                     "service": "Agent",
-                    "action": "limit",
+                    "action": "retry" if limit_reached == "empty_model_response" else "limit",
                     "reason": limit_reached,
                     "at_ms": events.now(),
                     "node_id": "agent:aditya",

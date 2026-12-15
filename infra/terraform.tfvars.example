@@ -21,6 +21,7 @@ use_github_pages = false
 # Gateway policy is configured in gateway/wrangler.jsonc (POLICY_JSON).
 gateway_required = true
 gateway_url = "https://api.tapshalkar.com"
+chat_requests_per_minute = 30 # Match chat_requests_per_minute in the gateway policy.
 fallback_provider = "" # e.g. openai; optional
 fallback_model = ""
 agent_runtime_settings = {

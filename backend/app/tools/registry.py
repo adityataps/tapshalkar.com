@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -156,8 +157,21 @@ def create_registry(
     async def career(query=""):
         result = await content.timeline()
         terms = query.lower().split()
+
+        def citation(entry):
+            parsed = urlsplit(entry.get("url", ""))
+            repo = f"/{cfg.resume_repo}".casefold()
+            path = parsed.path.rstrip("/").casefold()
+            if (
+                entry.get("source") == "resume"
+                and parsed.hostname in {"github.com", "raw.githubusercontent.com"}
+                and (path == repo or path.startswith(repo + "/"))
+            ):
+                return {**entry, "url": cfg.resume_url}
+            return entry
+
         entries = [
-            entry
+            citation(entry)
             for entry in result["entries"]
             if not terms
             or any(

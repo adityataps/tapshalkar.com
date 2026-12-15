@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     gateway_required: bool = False
     gateway_url: str = ""
     gateway_shared_secret: str = ""
-    chat_requests_per_minute: int = Field(default=10, ge=1)
+    chat_requests_per_minute: int = Field(default=30, ge=1)
     browser_requests_per_hour: int = Field(default=30, ge=1)
     browser_concurrency: int = Field(default=1, ge=1)
     chat_global_concurrency: int = Field(default=4, ge=1)
@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_username: str = "adityataps"
     resume_repo: str = "adityataps/resume"
+    resume_url: str = "https://adityataps.github.io/resume/resume.pdf"
     website_repo: str = "adityataps/tapshalkar.com"
     content_cache_seconds: int = 300
     spotify_client_id: str = ""

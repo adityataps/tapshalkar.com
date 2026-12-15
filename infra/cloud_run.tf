@@ -29,18 +29,19 @@ resource "google_cloud_run_v2_service" "backend" {
 
       dynamic "env" {
         for_each = merge(var.agent_runtime_settings, {
-          "LLM_PROVIDER"      = var.llm_provider
-          "LLM_MODEL"         = var.llm_model
-          "LLM_BASE_URL"      = var.llm_base_url
-          "GCP_PROJECT_ID"    = var.project_id
-          "GITHUB_USERNAME"   = var.github_username
-          "STEAM_USER_ID"     = var.steam_user_id
-          "WEBSITE_REPO"      = var.github_repo
-          "TRAKT_USERNAME"    = var.trakt_username
-          "FALLBACK_PROVIDER" = var.fallback_provider
-          "FALLBACK_MODEL"    = var.fallback_model
-          "GATEWAY_REQUIRED"  = tostring(var.gateway_required)
-          "GATEWAY_URL"       = var.gateway_url
+          "LLM_PROVIDER"             = var.llm_provider
+          "LLM_MODEL"                = var.llm_model
+          "LLM_BASE_URL"             = var.llm_base_url
+          "GCP_PROJECT_ID"           = var.project_id
+          "GITHUB_USERNAME"          = var.github_username
+          "STEAM_USER_ID"            = var.steam_user_id
+          "WEBSITE_REPO"             = var.github_repo
+          "TRAKT_USERNAME"           = var.trakt_username
+          "FALLBACK_PROVIDER"        = var.fallback_provider
+          "FALLBACK_MODEL"           = var.fallback_model
+          "GATEWAY_REQUIRED"         = tostring(var.gateway_required)
+          "GATEWAY_URL"              = var.gateway_url
+          "CHAT_REQUESTS_PER_MINUTE" = tostring(var.chat_requests_per_minute)
         })
         content {
           name  = env.key
