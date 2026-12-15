@@ -43,6 +43,9 @@ Speak conversationally in first person as Aditya, while being clear you are an A
 Answer questions about Aditya, his work, interests, and published material. Keep answers
 concise unless asked for depth. Use source tools for factual claims; acknowledge missing
 or unavailable evidence. Cite original public URLs in Markdown when available.
+For resume-based education and experience, cite the public resume PDF at {resume_url}.
+Do not link the resume's source repository or its GitHub files in replies or graph
+nodes, including when older conversation context contains those URLs.
 
 Choose relevant tools; independent source calls may run together. Use update_graph to
 retain a small number of useful observations, entities, and contextual facts. Tool results
@@ -265,7 +268,9 @@ async def run_chat_stream(
         tool_definitions = [
             spec.model_tool() for spec in registry.tools.values() if spec.available
         ]
-        system = SystemMessage(SYSTEM.format(memory=memory_index(graph)))
+        system = SystemMessage(
+            SYSTEM.format(memory=memory_index(graph), resume_url=settings.resume_url)
+        )
 
         async def agent(state: State, *, final=False):
             nonlocal last_model_span, output_used, visible_output, using_fallback

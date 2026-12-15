@@ -3,6 +3,18 @@ import assert from "node:assert/strict";
 import { operate, defaults, Reject } from "../src/controls.mjs";
 import { sign, verify } from "../src/auth.mjs";
 
+test("an IP can make 30 requests per minute and is admitted after the window resets", () => {
+  const state = {};
+  const request = (visitor, now) =>
+    operate(state, "admit", { kind: "chat", ip: "shared-ip", visitor }, defaults, now);
+  for (let i = 0; i < 30; i++) {
+    const lease = request(`visitor-${i}`, 1000);
+    operate(state, "release", lease, defaults, 1000);
+  }
+  assert.throws(() => request("visitor-31", 1000), error => error.code === "rate_limited");
+  assert.ok(request("visitor-31", 1061).lease_id);
+});
+
 test("admissions, claims and expiry coordinate independent callers", () => {
   const state = {},
     policy = { ...defaults, chat_global_concurrency: 1 };

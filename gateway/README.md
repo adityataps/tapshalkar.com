@@ -15,7 +15,7 @@ Edit `wrangler.jsonc`: origin URL, allowed frontend origins and custom API hostn
 `POLICY_JSON` overrides any field in `src/controls.mjs`'s exported `defaults`:
 
 ```json
-{"chat_requests_per_minute":10,"browser_requests_per_hour":30,"browser_concurrency":1,"chat_global_concurrency":4,"contact_requests_per_hour":3,"run_timeout_seconds":90,"budget_daily_usd":5,"budget_monthly_usd":25,"circuit_failure_threshold":3,"circuit_cooldown_seconds":60,"circuit_max_cooldown_seconds":300,"billing_cooldown_seconds":900}
+{"chat_requests_per_minute":30,"browser_requests_per_hour":30,"browser_concurrency":1,"chat_global_concurrency":4,"contact_requests_per_hour":3,"run_timeout_seconds":90,"budget_daily_usd":5,"budget_monthly_usd":25,"circuit_failure_threshold":3,"circuit_cooldown_seconds":60,"circuit_max_cooldown_seconds":300,"billing_cooldown_seconds":900}
 ```
 
 USD budgets reset on UTC calendar boundaries. Zero disables a particular monetary

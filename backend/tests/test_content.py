@@ -5,6 +5,32 @@ import pytest
 
 
 @pytest.mark.asyncio
+async def test_career_tool_cites_public_resume_without_changing_timeline_sources(monkeypatch):
+    from app.config import Settings
+    from app.tools.cache import AsyncTTLCache
+    from app.tools.content import GitContentLoader
+    from app.tools.registry import create_registry
+
+    entries = [
+        {"source": "resume", "url": "https://github.com/adityataps/resume/blob/abc/content/role.md"},
+        {"source": "resume", "url": "https://example.com/research"},
+        {"source": "website", "url": "https://github.com/adityataps/tapshalkar.com/blob/abc/entry.md"},
+    ]
+
+    async def timeline(self):
+        return {"entries": entries, "sources": [], "warnings": []}
+
+    monkeypatch.setattr(GitContentLoader, "timeline", timeline)
+    async with httpx.AsyncClient() as client:
+        registry = create_registry(Settings(_env_file=None), client, AsyncTTLCache())
+        result = await registry.execute("search_career", {})
+    assert result["data"][0]["url"] == "https://adityataps.github.io/resume/resume.pdf"
+    assert result["data"][1]["url"] == "https://example.com/research"
+    assert result["data"][2]["url"] == entries[2]["url"]
+    assert entries[0]["url"].startswith("https://github.com/adityataps/resume/")
+
+
+@pytest.mark.asyncio
 async def test_cache_coalesces_parallel_reads_and_keeps_last_good_data():
     from app.tools.cache import AsyncTTLCache
 

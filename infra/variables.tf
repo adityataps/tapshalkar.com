@@ -157,6 +157,15 @@ variable "backend_request_concurrency" {
   default     = 16
   description = "Per-instance HTTP concurrency; strict chat concurrency lives in the gateway"
 }
+variable "chat_requests_per_minute" {
+  type        = number
+  default     = 30
+  description = "Per-IP chat request limit; match the gateway's chat_requests_per_minute policy."
+  validation {
+    condition     = var.chat_requests_per_minute >= 1 && floor(var.chat_requests_per_minute) == var.chat_requests_per_minute
+    error_message = "The per-IP request limit must be a positive integer."
+  }
+}
 variable "agent_runtime_settings" {
   type        = map(string)
   default     = {}
@@ -166,7 +175,7 @@ variable "agent_runtime_settings" {
       "LLM_MAX_TOKENS", "LLM_TIMEOUT_SECONDS", "LLM_INPUT_USD_PER_MILLION", "LLM_OUTPUT_USD_PER_MILLION",
       "FALLBACK_BASE_URL", "FALLBACK_INPUT_USD_PER_MILLION", "FALLBACK_OUTPUT_USD_PER_MILLION",
       "RUN_TIMEOUT_SECONDS", "RUN_OUTPUT_TOKENS", "FINAL_RESPONSE_TOKENS", "MODEL_INPUT_TOKEN_LIMIT", "MAX_TOOL_ROUNDS", "MAX_TOOL_CALLS", "TOOL_CONCURRENCY", "TOOL_TIMEOUT_SECONDS",
-      "PROVIDER_RETRIES", "RETRY_BASE_SECONDS", "RECENT_STALE_SECONDS", "CONTENT_STALE_SECONDS", "OWNER_ALERT_EMAIL", "ALERT_FROM_EMAIL"
+      "PROVIDER_RETRIES", "RETRY_BASE_SECONDS", "RECENT_STALE_SECONDS", "CONTENT_STALE_SECONDS", "OWNER_ALERT_EMAIL", "ALERT_FROM_EMAIL", "RESUME_URL"
     ], key)])
     error_message = "Only supported nonsecret runtime settings belong in this map."
   }
