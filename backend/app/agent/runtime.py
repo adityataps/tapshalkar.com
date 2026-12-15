@@ -390,7 +390,7 @@ async def run_chat_stream(
                             async for chunk in llm.astream(call_messages):
                                 full = chunk if full is None else full + chunk
                                 if chunk.text:
-                                    visible_output = True
+                                    visible_output = visible_output or bool(chunk.text.strip())
                                     writer({"type": "text", "delta": chunk.text})
                         if full is None or full.invalid_tool_calls:
                             raise ValueError(
@@ -439,11 +439,20 @@ async def run_chat_stream(
                         ),
                     )
                     message = message_chunk_to_message(full)
+                    empty_answer = not message.tool_calls and not message.text.strip()
+                    if empty_answer and final:
+                        raise ProviderFailure(service, "empty_response")
+                    if empty_answer:
+                        limit_reached = "empty_model_response"
                     writer(
                         events.end(
                             span,
+                            "error" if empty_answer else "success",
                             output={
-                                "tool_calls": [c["name"] for c in message.tool_calls]
+                                "tool_calls": [c["name"] for c in message.tool_calls],
+                                "text_characters": len(message.text),
+                                "stop_reason": full.response_metadata.get("stop_reason")
+                                or full.response_metadata.get("finish_reason"),
                             },
                             usage=getattr(full, "usage_metadata", None),
                         )
@@ -451,7 +460,7 @@ async def run_chat_stream(
                     return {
                         "messages": [message],
                         "rounds": state["rounds"] + 1,
-                        "finalize": False,
+                        "finalize": empty_answer,
                     }
                 except Exception as error:
                     failure = classify(error, service)
@@ -622,7 +631,7 @@ async def run_chat_stream(
                 {
                     "type": "service_event",
                     "service": "Agent",
-                    "action": "limit",
+                    "action": "retry" if limit_reached == "empty_model_response" else "limit",
                     "reason": limit_reached,
                     "at_ms": events.now(),
                     "node_id": "agent:aditya",

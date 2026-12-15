@@ -13,6 +13,7 @@ from app.resilience.coordinator import Rejected
 from app.tools.cache import CACHE_OFFLINE, CACHE_FORCE_REFRESH
 
 MESSAGES = {
+    "empty_response": "The AI couldn't produce an answer this time. Please try again.",
     "temporarily_unavailable": "This service is temporarily unavailable.",
     "rate_limited": "This service is cooling down after a rate limit.",
     "billing_unavailable": "This service is temporarily unavailable.",

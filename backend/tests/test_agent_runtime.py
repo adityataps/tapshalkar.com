@@ -34,6 +34,47 @@ async def collect(request, registry, model, **config):
 
 
 @pytest.mark.asyncio
+async def test_reasoning_only_response_gets_one_final_answer_retry():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    thinking = {"type": "thinking", "thinking": "Private reasoning", "signature": "signed"}
+    model = ScriptedModel([
+        AIMessageChunk(content=[thinking], response_metadata={"stop_reason": "max_tokens"}),
+        AIMessageChunk(content="Lately I've been listening to electronic music."),
+    ])
+    events = await collect(
+        ChatRequest(messages=[{"role": "user", "content": "what about music?"}]),
+        ToolRegistry(), model,
+    )
+    assert len(model.inputs) == 2
+    assert model.bindings[-1]["tool_choice"] == "none"
+    assert thinking in model.inputs[-1][-2].content
+    assert events[-1]["status"] == "success"
+    assert any(e.get("action") == "retry" and e.get("reason") == "empty_model_response" for e in events)
+    assert any(e["type"] == "text" and "electronic music" in e["delta"] for e in events)
+    assert not any("Private reasoning" in e.get("delta", "") for e in events)
+    first = next(e for e in events if e["type"] == "span_end")
+    assert first["output"]["stop_reason"] == "max_tokens"
+
+
+@pytest.mark.asyncio
+async def test_repeated_empty_responses_end_with_an_error_not_silent_success():
+    from app.agent.schema import ChatRequest
+    from app.tools.registry import ToolRegistry
+
+    model = ScriptedModel([AIMessageChunk(content=""), AIMessageChunk(content="")])
+    events = await collect(
+        ChatRequest(messages=[{"role": "user", "content": "what about music?"}]),
+        ToolRegistry(), model,
+    )
+    assert len(model.inputs) == 2
+    assert events[-1]["status"] == "error"
+    assert any(e["type"] == "error" and e["message"] for e in events)
+    assert next(e for e in events if e["type"] == "error")["failure"]["code"] == "empty_response"
+
+
+@pytest.mark.asyncio
 async def test_model_factory_uses_the_configured_provider_and_model(monkeypatch):
     from app.agent.models import create_model
 
