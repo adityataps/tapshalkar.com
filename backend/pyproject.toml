@@ -3,22 +3,22 @@ name = "tapshalkar-backend"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.136.0",
-    "uvicorn[standard]>=0.55.0",
-    "google-auth>=2.40",
+    "fastapi>=0.168.1",
+    "uvicorn[standard]>=0.57.0",
+    "google-auth>=2.63.6",
     "google-cloud-secret-manager>=2.24",
-    "resend>=2.56.2",
+    "resend>=2.58.0",
     "slowapi>=0.1.10",
     "pydantic-settings>=2.16.3",
     "httpx>=0.29.0",
     "email-validator>=2.4.0",
     "langgraph>=1.0,<2",
-    "langchain>=1.0,<2",
+    "langchain>=1.7.0,<2",
     "langchain-anthropic>=1.0,<2",
-    "anthropic>=2.16.0",
-    "langchain-openai>=1.0,<2",
-    "langchain-google-genai>=4.0,<5",
-    "pyyaml>=6.0.2",
+    "anthropic>=2.21.0",
+    "langchain-openai>=1.8.10,<2",
+    "langchain-google-genai>=4.6.0,<5",
+    "pyyaml>=6.0.5",
 ]
 
 [dependency-groups]
